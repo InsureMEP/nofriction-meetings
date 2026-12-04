@@ -223,3 +223,13 @@
   max-width: none;
   margin-top: 0;
 }
+
+/* The idle screen with Today / Always on under Record: it scrolls, from the top */
+.lt-empty.has-cards {
+  justify-content: flex-start;
+  overflow-y: auto;
+  padding-top: 48px;
+}
+.lt-empty.has-cards > * {
+  flex-shrink: 0;
+}

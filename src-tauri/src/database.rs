@@ -27,6 +27,10 @@ pub struct Meeting {
     /// reads as "meeting"
     #[serde(default = "default_recording_kind")]
     pub recording_kind: String,
+    /// Who started it: None = the owner; "today", "up_next", "always_on"
+    /// (docs/AUTO_RECORDING.md §6.2)
+    #[serde(default)]
+    pub started_by: Option<String>,
 }
 
 fn default_recording_kind() -> String {
@@ -35,7 +39,7 @@ fn default_recording_kind() -> String {
 
 /// Columns read into [`Meeting`] by [`meeting_from_row`].
 pub(crate) const MEETING_COLUMNS: &str =
-    "id, title, started_at, ended_at, duration_seconds, planned_minutes, class_name, recording_kind";
+    "id, title, started_at, ended_at, duration_seconds, planned_minutes, class_name, recording_kind, started_by";
 
 /// A `meetings` row selected with [`MEETING_COLUMNS`].
 pub(crate) fn meeting_from_row(r: &sqlx::sqlite::SqliteRow) -> Meeting {
@@ -58,6 +62,7 @@ pub(crate) fn meeting_from_row(r: &sqlx::sqlite::SqliteRow) -> Meeting {
         )
         .as_str()
         .to_string(),
+        started_by: r.get("started_by"),
     }
 }
 
@@ -1136,6 +1141,7 @@ impl DatabaseManager {
             planned_minutes: None,
             class_name: None,
             recording_kind: default_recording_kind(),
+            started_by: None,
         })
     }
 

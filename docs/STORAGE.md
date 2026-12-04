@@ -105,6 +105,17 @@ nothing into the app and starts nothing, and anything else is ignored.
   removes them; Make smaller keeps more of them (2048 px).
 - **Nothing here touches a recording that is being recorded**, and
   nothing here logs a title, a path or text.
+- **Keep Always on for** (Settings → Recording, not this page;
+  [AUTO_RECORDING.md](AUTO_RECORDING.md) §5.5): **Forever** (default), 1
+  year, 90 days, 30 days, 7 days (`always_on_keep`). Anything but Forever
+  deletes Always on recordings (`started_by = 'always_on'`) older than that
+  through the Recordings list's whole-recording Delete, with the full purge
+  and a sync tombstone. It runs when chosen (after a confirmation with the
+  count, `always_on_keep_preview`), 90 seconds after launch and once a day,
+  never while anything records (Always on listening included), and retries
+  every 10 minutes while busy. Recordings that couldn't be removed are
+  counted in Settings ("1 recording couldn't be removed"). Meetings keep
+  this page's settings.
 - The policy guard pins the retired video, the swap under the lock, the
   iPhone-photo exclusion and that `space.rs` makes no network or AI call.
 

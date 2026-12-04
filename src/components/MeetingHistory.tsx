@@ -19,12 +19,20 @@ import { formatBytes, useSpaceSizes } from "../lib/space";
 import "../features/settings/StorageSettings.css";
 import { useRecordPicker } from "./RecordPicker";
 import { useUndoDelete } from "./UndoToast";
+import { YourDay } from "./YourDay";
+import { alwaysOnGroupLine, isAlwaysOn, localDay, splitAlwaysOn } from "../lib/todayLogic";
+import "./TodayCard.css";
 
 /** "Class" / "Personal" tag; meetings (the default) get none. */
 function KindTag({ meeting }: { meeting: Meeting }) {
     const kind = parseKind(meeting.recording_kind);
-    if (kind === "meeting") return null;
-    return <span className="kind-tag">{kindLabel(kind)}</span>;
+    return (
+        <>
+            {kind !== "meeting" && <span className="kind-tag">{kindLabel(kind)}</span>}
+            {/* docs/AUTO_RECORDING.md §6.8 */}
+            {isAlwaysOn(meeting) && <span className="kind-tag is-always-on">Always on</span>}
+        </>
+    );
 }
 
 interface MeetingHistoryProps {
@@ -95,6 +103,8 @@ export function MeetingHistory({
     const [calendarMatches, setCalendarMatches] = useState<Record<string, CalendarMatchEvent>>({});
     const [dismissedMatches, setDismissedMatches] = useState<Set<string>>(new Set());
     const [renamingId, setRenamingId] = useState<string | null>(null);
+    // Days whose Always on group is open
+    const [openDays, setOpenDays] = useState<Set<string>>(new Set());
     // Notebook chips come from the notebooks recordings have
     const notebooks = useRecentNotebooks(refreshKey);
     // What each recording holds on disk (Settings → Storage has the rest)
@@ -382,83 +392,112 @@ export function MeetingHistory({
                 </p>
             )}
             <div className="meeting-list scrollable">
-                {groupsByDay.map((group) => (
+                {groupsByDay.map((group) => {
+                    // A day of Always on conversations is one line that opens in place
+                    // (docs/AUTO_RECORDING.md §6.8), so it doesn't push meetings off the screen
+                    const { others, alwaysOn } = splitAlwaysOn(group.meetings);
+                    const open = openDays.has(group.key);
+                    const day = localDay(new Date(group.meetings[0].started_at));
+                    return (
                     <div key={group.key} className="meeting-group">
-                        <div className="group-head">
+                        <div className="group-head has-yday">
                             {group.label}
                             <span className="group-head__count">{group.meetings.length}</span>
+                            <YourDay day={day} recordings={group.meetings.length} compact />
                         </div>
-                        {group.meetings.map((meeting) => {
-                            const match = calendarMatches[meeting.id];
-                            const isDismissed = dismissedMatches.has(meeting.id);
-                            return (
-                                <div
-                                    key={meeting.id}
-                                    className={`meeting-item ${selectedMeetingId === meeting.id ? "selected" : ""}`}
-                                    onClick={() => onSelectMeeting(meeting.id)}
-                                >
-                                    {match && !isDismissed && (
-                                        <div className="cal-match" onClick={(e) => e.stopPropagation()}>
-                                            <CalendarIcon size={13} />
-                                            <span className="cal-match__text">
-                                                This recording overlaps with <strong>{match.event_title}</strong>
-                                                {match.attendee_count > 0 && ` (${match.attendee_count} people)`}. Name it after the event?
-                                            </span>
-                                            <button
-                                                className="btn-secondary cal-match__btn"
-                                                disabled={renamingId === meeting.id}
-                                                onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    handleRename(meeting.id, match);
-                                                }}
-                                            >
-                                                {renamingId === meeting.id ? "…" : "Rename"}
-                                            </button>
-                                            <button
-                                                className="cal-match__dismiss"
-                                                aria-label="Not now"
-                                                title="Not now"
-                                                onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    setDismissedMatches((prev) => new Set([...prev, meeting.id]));
-                                                }}
-                                            >
-                                                ✕
-                                            </button>
-                                        </div>
-                                    )}
-                                    <div className="meeting-item__row">
-                                        <div className="meeting-item__open" {...rowAccess(() => onSelectMeeting(meeting.id), selectedMeetingId === meeting.id)}>
-                                            <div className="meeting-title">
-                                                {meeting.title}
-                                                <KindTag meeting={meeting} />
-                                                {meeting.class_name && !notebookFilter && (
-                                                    <span className="class-tag" title={meeting.class_name}>{meeting.class_name}</span>
-                                                )}
-                                            </div>
-                                            {/* The day is the group's heading: the row says when in it */}
-                                            <div className="meeting-date" title={formatDate(meeting.started_at)}>
-                                                {formatTime(meeting.started_at)}
-                                                {meeting.duration_seconds ? <span> · {formatDuration(meeting.duration_seconds)}</span> : null}
-                                                {(sizes.get(meeting.id) ?? 0) >= 1e6 && <span> · {formatBytes(sizes.get(meeting.id) ?? 0)}</span>}
-                                            </div>
-                                        </div>
-                                        <button
-                                            className="meeting-item__delete"
-                                            onClick={(e) => handleDelete(e, meeting)}
-                                            title="Delete recording"
-                                            aria-label={`Delete ${meeting.title}`}
-                                        >
-                                            <TrashIcon size={14} />
-                                        </button>
-                                    </div>
-                                </div>
-                            );
-                        })}
+                        {others.map(renderRow)}
+                        {alwaysOn.length > 0 && (
+                            <button
+                                type="button"
+                                className="ao-group"
+                                aria-expanded={open}
+                                onClick={() =>
+                                    setOpenDays((prev) => {
+                                        const next = new Set(prev);
+                                        if (next.has(group.key)) next.delete(group.key);
+                                        else next.add(group.key);
+                                        return next;
+                                    })
+                                }
+                            >
+                                <span className="ao-group__chev" aria-hidden>›</span>
+                                <span className="ao-group__label">{alwaysOnGroupLine(alwaysOn)}</span>
+                            </button>
+                        )}
+                        {open && alwaysOn.map(renderRow)}
                     </div>
-                ))}
+                    );
+                })}
             </div>
             {undoDelete.toast}
         </div>
     );
+
+    function renderRow(meeting: Meeting) {
+        const match = calendarMatches[meeting.id];
+        const isDismissed = dismissedMatches.has(meeting.id);
+        return (
+            <div
+                key={meeting.id}
+                className={`meeting-item ${selectedMeetingId === meeting.id ? "selected" : ""}`}
+                onClick={() => onSelectMeeting(meeting.id)}
+            >
+                {match && !isDismissed && (
+                    <div className="cal-match" onClick={(e) => e.stopPropagation()}>
+                        <CalendarIcon size={13} />
+                        <span className="cal-match__text">
+                            This recording overlaps with <strong>{match.event_title}</strong>
+                            {match.attendee_count > 0 && ` (${match.attendee_count} people)`}. Name it after the event?
+                        </span>
+                        <button
+                            className="btn-secondary cal-match__btn"
+                            disabled={renamingId === meeting.id}
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                handleRename(meeting.id, match);
+                            }}
+                        >
+                            {renamingId === meeting.id ? "…" : "Rename"}
+                        </button>
+                        <button
+                            className="cal-match__dismiss"
+                            aria-label="Not now"
+                            title="Not now"
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                setDismissedMatches((prev) => new Set([...prev, meeting.id]));
+                            }}
+                        >
+                            ✕
+                        </button>
+                    </div>
+                )}
+                <div className="meeting-item__row">
+                    <div className="meeting-item__open" {...rowAccess(() => onSelectMeeting(meeting.id), selectedMeetingId === meeting.id)}>
+                        <div className="meeting-title">
+                            {meeting.title}
+                            <KindTag meeting={meeting} />
+                            {meeting.class_name && !notebookFilter && !(isAlwaysOn(meeting) && meeting.class_name === "Always on") && (
+                                <span className="class-tag" title={meeting.class_name}>{meeting.class_name}</span>
+                            )}
+                        </div>
+                        {/* The day is the group's heading: the row says when in it */}
+                        <div className="meeting-date" title={formatDate(meeting.started_at)}>
+                            {formatTime(meeting.started_at)}
+                            {meeting.duration_seconds ? <span> · {formatDuration(meeting.duration_seconds)}</span> : null}
+                            {(sizes.get(meeting.id) ?? 0) >= 1e6 && <span> · {formatBytes(sizes.get(meeting.id) ?? 0)}</span>}
+                        </div>
+                    </div>
+                    <button
+                        className="meeting-item__delete"
+                        onClick={(e) => handleDelete(e, meeting)}
+                        title="Delete recording"
+                        aria-label={`Delete ${meeting.title}`}
+                    >
+                        <TrashIcon size={14} />
+                    </button>
+                </div>
+            </div>
+        );
+    }
 }

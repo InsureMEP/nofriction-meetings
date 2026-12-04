@@ -20,6 +20,8 @@ interface LiveTranscriptProps {
     notes?: TypedNote[];
     /** Shown above the Record button on the idle screen (the Up next card) */
     idleExtra?: React.ReactNode;
+    /** Shown below the Record button on the idle screen (Today, Always on) */
+    idleCards?: React.ReactNode;
 }
 
 interface Paragraph {
@@ -77,7 +79,7 @@ export function interleave(paragraphs: Paragraph[], notes: TypedNote[]): Row[] {
     return rows.sort((a, b) => a.at - b.at);
 }
 
-export function LiveTranscriptView({ transcripts, isRecording, onStartRecording, notes = [], idleExtra }: LiveTranscriptProps) {
+export function LiveTranscriptView({ transcripts, isRecording, onStartRecording, notes = [], idleExtra, idleCards }: LiveTranscriptProps) {
     const containerRef = useRef<HTMLDivElement>(null);
     const followRef = useRef(true);
 
@@ -108,7 +110,7 @@ export function LiveTranscriptView({ transcripts, isRecording, onStartRecording,
 
     if (rows.length === 0) {
         return (
-            <div className={`lt-empty${idleExtra && !isRecording ? " has-suggestion" : ""}`}>
+            <div className={`lt-empty${idleExtra && !isRecording ? " has-suggestion" : ""}${idleCards && !isRecording ? " has-cards" : ""}`}>
                 {/* With something up next, its card is the anchor: no second emblem above it */}
                 {!(idleExtra && !isRecording) && (
                     <div className={`lt-empty__mark ${isRecording ? "is-listening" : ""}`}>
@@ -136,6 +138,7 @@ export function LiveTranscriptView({ transcripts, isRecording, onStartRecording,
                         {idleExtra ? "Record something else" : "Record"}
                     </button>
                 )}
+                {!isRecording && idleCards}
             </div>
         );
     }

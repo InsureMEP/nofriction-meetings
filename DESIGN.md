@@ -307,6 +307,18 @@ Settings has six sections: Recording, Transcription, AI, Sync, Subscription
 | Make one from a recording | **Make lesson** (verb and button, Lessons and a Class recording in Recordings; owner decision 2026-10-10); **Make again** to replace it | Generate |
 | Add someone else's lesson | **Import a lesson…** | Download, Install |
 | Settings / Help | Settings, Help | System, Overlay, Admin Console, Docs |
+| The day's list (docs/AUTO_RECORDING.md §4) | **Today** | Schedule, Agenda, Autopilot |
+| Turning it on | Settings → Recording → Starting → **Plan today from my calendar** | Auto-record, Smart record |
+| A meeting's switch | **Record** | Auto, Arm |
+| Which device | **Record on**: **This Mac** · **iPhone** · **Apple Watch** | Device target |
+| Screens choice | **Screens**: **None** · **Whole screen** · **Meeting window** | Capture mode, Screen recording |
+| Why it is ticked | "Recorded before", "Has a call link", "Your rule", "You picked it" (and "You declined") | |
+| Always-on audio | **Always on** (setting, card, notebook name) | Ambient, Passive, Listening mode |
+| A rule | **Always record** / **Never record** + "this series", "meetings with \<name\>", "meetings with a call link" | Policy, Filter |
+| End-of-day notes | **Your day**; buttons **Make Your day** / **Make again** | Daily digest, Recap |
+| Quiet hours | **Quiet hours** | Do not disturb |
+| The notice | **Copy recording notice**; the first-time notices' buttons **Continue** / **Not now** | Allow |
+| Logging in | Settings → General → **Open at login** | Launch at startup |
 
 Note: the 3.8.0 preview button said *Generate* (owner-decision D2, verbatim
 *"generate button"*). Since the feature shipped (owner decision 2026-10-10) the

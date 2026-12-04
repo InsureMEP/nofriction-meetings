@@ -87,6 +87,14 @@ mod mac {
         Ok(unsafe { msg_send![svc, status] })
     }
 
+    /// `[SMAppService openSystemSettingsLoginItems]`.
+    pub fn open_settings() -> Result<(), String> {
+        service()?;
+        let cls = Class::get("SMAppService").ok_or_else(|| super::failed("Login items aren't available"))?;
+        let _: () = unsafe { msg_send![cls, openSystemSettingsLoginItems] };
+        Ok(())
+    }
+
     pub fn set(enabled: bool) -> Result<(), String> {
         let svc = service()?;
         let mut error: *mut Object = std::ptr::null_mut();
@@ -116,6 +124,19 @@ pub fn status() -> Result<LoginStatus, String> {
     #[cfg(target_os = "macos")]
     {
         mac::status().map(LoginStatus::from_raw)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Err(failed("Open at login is only on the Mac"))
+    }
+}
+
+/// System Settings → Login Items, where a login item that "requires
+/// approval" is allowed (§5.1).
+pub fn open_settings() -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        mac::open_settings()
     }
     #[cfg(not(target_os = "macos"))]
     {

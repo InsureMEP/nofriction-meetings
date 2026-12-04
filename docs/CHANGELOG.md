@@ -41,6 +41,15 @@ On `main`, not in a build yet.
 - **Your day (Pro).** End-of-day notes from the day's recordings.
 - **Today on both devices (Pro, part of Sync).** The day's plan syncs
   between Mac and iPhone so only one device records each meeting.
+- **On the Mac**: the Record screen shows the **Today** and **Always on**
+  cards; the menu-bar icon gets **Today ▸** (tick a meeting on or off),
+  **Always on** and **Copy recording notice**, and turns into a red dot
+  while anything records. Recordings groups a day's Always on
+  conversations into one line ("Always on · 6 conversations · 3 h 10 min")
+  and a Today recording says "Recorded by itself (Today)". Settings gets a
+  **General** page (Open at login) and, under Recording, **Plan today from
+  my calendar**, **Rules**, **Always on**, **Quiet hours**, **Keep Always on
+  for** and the **Recording notice** text.
 
 ## [Mac 4.2.0 (51) · iPhone and iPad 2.1.0 (16)] - 2026-11-24
 

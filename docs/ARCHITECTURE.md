@@ -72,6 +72,7 @@ Details: [MAC_APP_STORE_BUILD.md](MAC_APP_STORE_BUILD.md).
 | Secrets | `secrets.rs`: Keychain; migrates and deletes old plaintext keys; removes leftovers of retired integrations |
 | Store | `store.rs` + `swift/NoFrictionBridge/` (StoreKit 2 in `mas`, Apple Foundation Models in both), `entitlement.rs` |
 | Export | `obsidian_vault.rs` + `bookmarks.rs` (security-scoped folder access) |
+| Today and Always on | [AUTO_RECORDING.md](AUTO_RECORDING.md): `autorecord.rs` (+ `autorecord/tests.rs`; Today: the pure plan rules, `plan_due`, `make_plan`, `due_action`, and `live`, run first in the Up next loop, starting through `commands::start_recording_core`), `always_on.rs` (the pure `ConversationClock`, quiet hours, `live` microphone-only capture with one recording per conversation, `retention` for Keep Always on for), `recording_state.rs` (what records now: nothing, Always on, or a recording and who started it), `meeting_apps.rs` (the one meeting-app table: installed apps, link to app, meeting window), `day_notes.rs` (Your day, through `ai::client::complete`), `login_item.rs` (Open at login, `SMAppService`), `commands/today.rs` and `commands/always_on.rs`; `tray_builder.rs` adds Today ▸, Always on, Copy recording notice and the red recording icon (`icons/tray-recording.png`) |
 
 Every LLM call goes through `ai::client::complete`, which applies the
 guardrails and (in `mas`) `entitlement::require_pro()`.
@@ -82,15 +83,17 @@ guardrails and (in `mas`) `entitlement::require_pro()`.
 **Recordings** · **Lessons** · **Chat**, ⌘1–4, Stop while recording, the
 Settings gear), one banner slot (meeting-end and time-limit banners), and one
 view: `views/RecordView.tsx` (idle: the promise and one Record button;
-recording: the capture bar, live transcript and screens; no AI),
+recording: the capture bar, live transcript and screens; no AI; idle also
+shows `AlwaysOnCard.tsx` and `TodayCard.tsx`, with `lib/today.ts` and the pure
+`lib/todayLogic.ts`),
 `views/RecordingsView.tsx` (`MeetingHistory.tsx` with the one search field
 backed by `search.rs`, and the open recording: title block, Rewind · Notes ·
-Links · Review guide), `views/LessonsView.tsx` (the Lessons library, course
+Links · Review guide); a day's Always on conversations are one group, and `YourDay.tsx` shows Your day on each day and atop the Always on notebook's page), `views/LessonsView.tsx` (the Lessons library, course
 player, interactive explainers in `components/lessons/`, mastery dashboard,
 exam, certificate, and the Generate preview; preview-only logic in
 `lib/lessonLogic.ts`, grading via the Rust `lessons_*` commands) and
 `chat/RecordingsChat.tsx`. Settings (`features/settings/Settings.tsx` in
-`SettingsWindow.tsx`): Recording, Transcription, AI, Sync, Subscription
+`SettingsWindow.tsx`): General (Open at login), Recording (with `TodaySettings.tsx`: Plan today from my calendar, Rules, Always on, Quiet hours, Keep Always on for, Recording notice), Transcription, AI, Sync, Subscription
 (`mas` only), About. Sync with your iPhone: `src-tauri/src/sync/` and
 `ios/NoFriction/Sync/` ([SYNC.md](SYNC.md)). Help (`HelpWindow.tsx`) renders `docs/USER_GUIDE.md`. Design
 rationale: `docs/design/FADELL_AUDIT.md`. Consent and paywall:

@@ -173,6 +173,12 @@ pub async fn get_microphone_auth_status() -> Result<String, String> {
 pub async fn open_system_settings(app: tauri::AppHandle, pane: String) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
+        // Open at login that "requires approval" (docs/AUTO_RECORDING.md §5.1)
+        if pane == "login_items" {
+            return tokio::task::spawn_blocking(crate::login_item::open_settings)
+                .await
+                .map_err(|e| e.to_string())?;
+        }
         let url = match pane.as_str() {
             "microphone" => {
                 "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"

@@ -31,6 +31,24 @@ pub struct TodayView {
     pub more: usize,
     /// Why the calendar couldn't be read just now (`CALENDAR_DENIED: …`)
     pub error: Option<String>,
+    /// The other attendees of each item's event, by item id (the item's
+    /// "Always record meetings with <name>"), from the day's last read
+    pub people: std::collections::BTreeMap<String, Vec<crate::autorecord::Attendee>>,
+}
+
+/// Each item's attendees, matched by the event's identifier.
+pub fn people_of(
+    items: &[PlanItem],
+    events: &[PlanEvent],
+) -> std::collections::BTreeMap<String, Vec<crate::autorecord::Attendee>> {
+    items
+        .iter()
+        .filter_map(|i| {
+            let id = i.event_id.as_deref()?;
+            let e = events.iter().find(|e| e.event_id == id)?;
+            (!e.attendees.is_empty()).then(|| (i.id.clone(), e.attendees.clone()))
+        })
+        .collect()
 }
 
 fn now_local() -> DateTime<chrono::FixedOffset> {
@@ -44,12 +62,15 @@ fn host(app: &AppHandle) -> Result<live::AppHost, TodayError> {
 
 async fn view(host: &dyn live::Host, error: Option<String>) -> Result<TodayView, TodayError> {
     let day = crate::autorecord::local_day(now_local());
+    let items = store::load_day(host.pool(), &day).await?;
+    let people = people_of(&items, &live::MONITOR.events(&day).unwrap_or_default());
     Ok(TodayView {
         enabled: live::enabled(host).await,
-        items: store::load_day(host.pool(), &day).await?,
+        items,
         more: live::MONITOR.more(&day),
         day,
         error,
+        people,
     })
 }
 
@@ -569,6 +590,38 @@ mod tests {
             Ok(()),
             "turning it off never needs it"
         );
+    }
+
+    #[test]
+    fn people_by_item() {
+        let a = item("a", ItemState::Planned);
+        let mut b = item("b", ItemState::Planned);
+        b.event_id = None;
+        let ev = |id: &str, who: Vec<Attendee>| PlanEvent {
+            event_id: id.into(),
+            external_id: None,
+            title: "x".into(),
+            start: t("2026-12-03T17:00:00Z"),
+            end: t("2026-12-03T18:00:00Z"),
+            all_day: false,
+            meeting_url: None,
+            self_status: None,
+            attendees: who,
+        };
+        let dana = Attendee {
+            email: "dana@acme.com".into(),
+            name: Some("Dana".into()),
+        };
+        let people = people_of(
+            &[a, b],
+            &[
+                ev("EV-a", vec![dana.clone()]),
+                ev("EV-b", vec![dana.clone()]),
+            ],
+        );
+        assert_eq!(people.len(), 1, "an item without an event id has none");
+        assert_eq!(people.get("a"), Some(&vec![dana]));
+        assert!(people_of(&[item("a", ItemState::Planned)], &[ev("EV-a", vec![])]).is_empty());
     }
 
     #[tokio::test]

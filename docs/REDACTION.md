@@ -211,6 +211,22 @@ exist on the platform:
      (`post_commit_purge` → `lessons::purge::remove_unreferenced_dirs_for_meeting`),
      so a rollback never leaves a row without its files, and a crash's
      leftovers are removed at the next launch (`lessons::purge::sweep_orphans`).
+   - **Your day is deleted, not rewritten** (docs/AUTO_RECORDING.md §10.1).
+     Any Delete or Strike of transcript text, a time range, or a whole
+     recording, in any recording listed in `day_note_sources` (Mac) or
+     `DayNote.sourceMeetingIDs` (iOS), deletes that day's note, because it
+     paraphrases the transcripts the way a study guide does. The day keeps a
+     marker (`day_notes.removed_note`), and the window says "Your day was
+     removed because a recording changed. Make again." Mac: `day_notes::purge_for_meeting` in
+     `redact_ai_outputs`, in the live database and in every app backup
+     (`purge_one_backup`, whatever the job kind, like lessons), and in
+     `DatabaseManager::delete_meeting`. iOS: `DayNoteStore.purge` where
+     `ChatStore.purge` runs. A Your day being made while a source changes is
+     not saved: the Mac re-checks every source's transcript fingerprint in
+     the same `BEGIN IMMEDIATE` save transaction study guides use. A
+     screen-only edit keeps it (it is made from text only). The Mac preview
+     says "Your day for Dec 3, made from this recording: deleted; make it
+     again after the edit".
 6. **Exports.** Share/export/Markdown/Obsidian output and Export… packages
    (docs/EXPORT.md) from now on render the marker. Files already exported
    outside the app can't be recalled; the Strike confirmation says so in one
@@ -273,6 +289,17 @@ recordings, never stored separately, so a deleted recording's notebook
 disappears with it. Notes of every type (meeting, lecture, personal) are
 ordinary AI notes (step 5). See
 [TIMED_RECORDING_AND_NOTEBOOKS.md](TIMED_RECORDING_AND_NOTEBOOKS.md#purge).
+Who started a recording (`meetings.started_by`: `today`, `up_next`,
+`always_on`) and its Today item (`meetings.plan_item_id`) go with the row the
+same way. **Today's plan items and rules** (`autorecord_plan_items`,
+`autorecord_rules`) hold event titles, times and links: calendar data, like a
+recording's title, not transcript or screen text. A Strike never touches
+them. Deleting a recording sets its item's `meeting_id` to NULL (`ON DELETE
+SET NULL`) and keeps the item ("Recorded", nothing to open), so the meeting
+isn't recorded again that day. Always on conversations and Today recordings
+are ordinary recordings: every step above applies to them unchanged, and
+**Keep Always on for** deletes through the same whole-recording Delete
+(docs/AUTO_RECORDING.md §10.1).
 
 ## Tombstones (sync)
 

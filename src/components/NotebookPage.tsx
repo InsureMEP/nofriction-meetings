@@ -38,8 +38,19 @@ import { MarkerGlyph } from "./study/MarkerBits";
 import ErrorState from "./ErrorState";
 import { ItemCheck } from "./ItemCheck";
 import { NotebookIcon } from "./icons";
+import { YourDayList } from "./YourDay";
+import { localDay } from "../lib/todayLogic";
 import "./MeetingNotesPanel.css";
 import "./NotebookPage.css";
+
+/** The notebook Always on conversations are saved in (docs/AUTO_RECORDING.md §5.5). */
+const ALWAYS_ON_NOTEBOOK = "Always on";
+
+/** The notebook's last 7 days with recordings, newest first. */
+function recordingDays(recordings: { started_at: string }[]): string[] {
+    const days = new Set(recordings.map((r) => localDay(new Date(r.started_at))));
+    return [...days].sort().reverse().slice(0, 7);
+}
 
 interface NotebookPageProps {
     notebook: string;
@@ -189,6 +200,9 @@ export function NotebookPage({ notebook, refreshKey, isRecording, onOpenNotes, o
                     {tickError}
                 </p>
             )}
+
+            {/* The Always on notebook: Your day for its days, above the usual sections */}
+            {page.name.toLowerCase() === ALWAYS_ON_NOTEBOOK.toLowerCase() && <YourDayList days={recordingDays(page.recordings)} />}
 
             <div className="nb-grid">
                 <section className="nb-card nb-card--items" aria-labelledby="nb-items-title">

@@ -492,7 +492,19 @@ pub mod commands {
     ) -> Result<Marker, String> {
         let now = Utc::now();
         let pool = state.database.pool();
-        let live = recording_meeting(state);
+        let mut live = recording_meeting(state);
+        // Always on (docs/AUTO_RECORDING.md §5.5): the note goes into the
+        // open conversation, starting one if none is open
+        if live.is_none() {
+            let status = crate::always_on::live::LIVE.status();
+            if status.state == "listening" && meeting_id.map_or(true, |m| status.conversation.as_deref() == Some(m)) {
+                let ts = note_time(at, now);
+                live = tokio::task::spawn_blocking(move || crate::always_on::live::conversation_for(ts))
+                    .await
+                    .ok()
+                    .flatten();
+            }
+        }
         let (target, ts) = match (live.as_deref(), meeting_id) {
             (Some(l), Some(m)) if l == m => (l.to_string(), note_time(at, now)),
             (Some(l), None) => (l.to_string(), note_time(at, now)),

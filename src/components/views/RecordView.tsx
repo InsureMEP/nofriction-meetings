@@ -12,6 +12,9 @@ import { CaptureBar, Screens } from "../CaptureBar";
 import { NoteComposer } from "../NoteComposer";
 import { AskPanel } from "../AskPanel";
 import { UpNextCard, useUpNext } from "../UpNextCard";
+import { TodayCard } from "../TodayCard";
+import { AlwaysOnCard } from "../AlwaysOnCard";
+import { invoke } from "@tauri-apps/api/core";
 import { useRecording } from "../../hooks/useRecording";
 import { useTranscripts } from "../../hooks/useTranscripts";
 import { useRecordPicker } from "../RecordPicker";
@@ -68,11 +71,27 @@ function useLiveNotes(meetingId: string | null, isRecording: boolean) {
     return { notes, add };
 }
 
+/** Screen Recording is allowed (read, never asked: nothing here prompts). */
+function useScreensAllowed(isRecording: boolean): boolean | null {
+    const [allowed, setAllowed] = useState<boolean | null>(null);
+    useEffect(() => {
+        let live = true;
+        invoke<{ screen_recording: boolean }>("check_permissions")
+            .then((p) => live && setAllowed(!!p.screen_recording))
+            .catch(() => {});
+        return () => {
+            live = false;
+        };
+    }, [isRecording]);
+    return allowed;
+}
+
 export function RecordView({ recording, transcripts }: RecordViewProps) {
     const recordPicker = useRecordPicker();
     const [sttStatus, setSttStatus] = useState<TranscriptionStatus | null>(null);
     const { upNext, dismiss } = useUpNext();
     const liveNotes = useLiveNotes(recording.meetingId, recording.isRecording);
+    const screensAllowed = useScreensAllowed(recording.isRecording);
 
     // Transcription health: a failure must never be silent (screenshots but no
     // transcript, with no explanation)
@@ -97,6 +116,12 @@ export function RecordView({ recording, transcripts }: RecordViewProps) {
                     transcripts={[]}
                     onStartRecording={recordPicker.open}
                     idleExtra={upNext && <UpNextCard upNext={upNext} onStart={recordPicker.start} onDismiss={dismiss} />}
+                    idleCards={
+                        <>
+                            <AlwaysOnCard />
+                            <TodayCard screensAllowed={screensAllowed} />
+                        </>
+                    }
                 />
             </div>
         );
