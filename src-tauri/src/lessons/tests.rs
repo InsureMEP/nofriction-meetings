@@ -1459,3 +1459,144 @@ async fn an_import_claiming_generated_is_stored_and_shown_as_imported() {
     assert_eq!(super::purge::remove_unreferenced_dirs_for_meeting(f.db.pool(), &root, "m1").await.unwrap(), 0);
     assert!(root.join(&set_id).join("lessonset.json").is_file());
 }
+
+// ════════════════════════════════════════════════════════════════════════
+// Pass state is written only by the graded paths
+// ════════════════════════════════════════════════════════════════════════
+
+use super::commands::{get_progress, save_progress, start_exam, submit_checkpoint, submit_diagnostic, LessonProgress};
+
+/// Commit the one-lesson sample set (lesson `l1`) under the fixture's catalog.
+async fn committed_sample(f: &Fx) -> (String, schema::Lesson) {
+    let (zip, set_id) = sample_bundle();
+    let prepared = bundle::validate_bytes(&zip).unwrap();
+    let lesson = prepared.validated.lessons[0].clone();
+    bundle::commit_bundle_at(f.db.pool(), &f.dir.join("catalog"), &prepared, "imported", None).await.unwrap();
+    (set_id, lesson)
+}
+
+fn claims_passed() -> LessonProgress {
+    LessonProgress {
+        explainers_seen: vec!["ex-fig".into()],
+        checkpoint_best_pct: 100.0,
+        checkpoint_passed: true,
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn save_progress_cannot_unlock_the_exam() {
+    let f = fx().await;
+    let (set_id, _) = committed_sample(&f).await;
+    let pool = f.db.pool();
+    // Claim a pass on a new row, then again on the existing row.
+    save_progress(pool, &set_id, "l1", &claims_passed()).await.unwrap();
+    save_progress(pool, &set_id, "l1", &claims_passed()).await.unwrap();
+
+    match start_exam(pool, &set_id).await {
+        Ok(_) => panic!("save_progress unlocked the exam with no graded checkpoint"),
+        Err(e) => assert!(e.contains("checkpoint"), "{}", e),
+    }
+    let stored = get_progress(pool, &set_id, "l1").await.unwrap().unwrap();
+    assert!(!stored.checkpoint_passed, "save_progress set checkpoint_passed with no graded checkpoint");
+    assert_eq!(stored.checkpoint_best_pct, 0.0, "save_progress set checkpoint_best_pct");
+    assert_eq!(stored.explainers_seen, vec!["ex-fig".to_string()]);
+}
+
+#[tokio::test]
+async fn a_graded_checkpoint_pass_still_unlocks_the_exam() {
+    let f = fx().await;
+    let (set_id, lesson) = committed_sample(&f).await;
+    let pool = f.db.pool();
+
+    let short = submit_checkpoint(pool, &set_id, "l1", vec![perfect_submitted(&lesson.checkpoint.items[0])]).await.unwrap();
+    assert!(!short.passed, "one answer passed at {}%", short.score_pct);
+    assert!(start_exam(pool, &set_id).await.is_err(), "a failed checkpoint unlocked the exam");
+
+    let pc = lesson.checkpoint.present_count as usize;
+    let perfect: Vec<_> = lesson.checkpoint.items.iter().take(pc).map(perfect_submitted).collect();
+    let full = submit_checkpoint(pool, &set_id, "l1", perfect).await.unwrap();
+    assert!(full.passed, "a perfect checkpoint scored {}%", full.score_pct);
+
+    // LessonPlayer saves progress after each checkpoint; a save that claims
+    // nothing must not clear the graded pass or best score.
+    save_progress(pool, &set_id, "l1", &LessonProgress::default()).await.unwrap();
+    let stored = get_progress(pool, &set_id, "l1").await.unwrap().unwrap();
+    assert!(stored.checkpoint_passed, "a later save cleared the graded pass");
+    assert!((stored.checkpoint_best_pct - 100.0).abs() < 1e-6, "best pct {}", stored.checkpoint_best_pct);
+
+    let exam = start_exam(pool, &set_id).await.expect("a graded pass unlocks the exam");
+    assert!(!exam.items.is_empty());
+}
+
+#[tokio::test]
+async fn save_progress_still_resumes_the_lesson() {
+    let f = fx().await;
+    let (set_id, _) = committed_sample(&f).await;
+    let pool = f.db.pool();
+    assert!(get_progress(pool, &set_id, "l1").await.unwrap().is_none(), "an unopened lesson has no progress");
+
+    let first = LessonProgress {
+        explainers_seen: vec!["ex-fig".into()],
+        worked_examples_seen: vec!["w1".into()],
+        last_viewed_explainer_id: Some("ex-fig".into()),
+        ..Default::default()
+    };
+    save_progress(pool, &set_id, "l1", &first).await.unwrap();
+    let started: String = sqlx::query_scalar("SELECT started_at FROM lesson_progress WHERE lesson_set_id = ? AND lesson_id = 'l1'")
+        .bind(&set_id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+
+    let second = LessonProgress {
+        explainers_seen: vec!["ex-fig".into(), "ex-bal".into()],
+        worked_examples_seen: vec!["w1".into(), "w2".into()],
+        last_viewed_explainer_id: Some("ex-bal".into()),
+        ..Default::default()
+    };
+    save_progress(pool, &set_id, "l1", &second).await.unwrap();
+    let got = get_progress(pool, &set_id, "l1").await.unwrap().unwrap();
+    assert_eq!(got.explainers_seen, second.explainers_seen);
+    assert_eq!(got.worked_examples_seen, second.worked_examples_seen);
+    assert_eq!(got.last_viewed_explainer_id.as_deref(), Some("ex-bal"));
+    assert!(!got.checkpoint_passed);
+    let started_after: String = sqlx::query_scalar("SELECT started_at FROM lesson_progress WHERE lesson_set_id = ? AND lesson_id = 'l1'")
+        .bind(&set_id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(started, started_after, "resume keeps the first start time");
+}
+
+#[tokio::test]
+async fn diagnostic_counts_each_item_once_so_repeats_cannot_master_a_concept() {
+    let f = fx().await;
+    let (set_id, _) = committed_sample(&f).await;
+    let pool = f.db.pool();
+    // Give the stored set a four-item diagnostic on its one concept.
+    let path = f.dir.join("catalog").join(&set_id).join("lessonset.json");
+    let mut set: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    set["diagnostic"] = json!({ "items": (0..4).map(|i| mc_item(&format!("d{}", i), "c-mole")).collect::<Vec<_>>() });
+    std::fs::write(&path, serde_json::to_vec(&set).unwrap()).unwrap();
+    let items: Vec<schema::QuizItem> = serde_json::from_value(set["diagnostic"]["items"].clone()).unwrap();
+    let mastery_of = || async {
+        let r = sqlx::query("SELECT score, mastered FROM mastery_records WHERE lesson_set_id = ? AND concept_id = 'c-mole'")
+            .bind(&set_id)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        (r.get::<f64, _>("score"), r.get::<i64, _>("mastered") != 0)
+    };
+
+    // One correct answer posted once per item slot.
+    let one = perfect_submitted(&items[0]);
+    submit_diagnostic(pool, &set_id, vec![one.clone(); items.len()]).await.unwrap();
+    let (score, mastered) = mastery_of().await;
+    assert!(!mastered, "one correct diagnostic answer repeated {} times mastered the concept", items.len());
+    assert!((score - 25.0).abs() < 1e-6, "repeats scored {}", score);
+
+    // A perfect diagnostic still seeds mastery.
+    submit_diagnostic(pool, &set_id, items.iter().map(perfect_submitted).collect()).await.unwrap();
+    assert!(mastery_of().await.1, "a perfect diagnostic should master the concept");
+}

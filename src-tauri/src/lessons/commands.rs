@@ -187,8 +187,10 @@ pub struct LessonProgress {
     pub explainers_seen: Vec<String>,
     #[serde(default)]
     pub worked_examples_seen: Vec<String>,
+    /// Read back only: `save_progress` ignores it (see there).
     #[serde(default)]
     pub checkpoint_best_pct: f64,
+    /// Read back only: `save_progress` ignores it (see there).
     #[serde(default)]
     pub checkpoint_passed: bool,
     #[serde(default)]
@@ -202,31 +204,40 @@ pub async fn lessons_save_progress(
     lesson_id: String,
     progress: LessonProgress,
 ) -> Result<(), String> {
-    let pool = pool_of(&state);
+    save_progress(&pool_of(&state), &set_id, &lesson_id, &progress).await
+}
+
+/// Persist the learner's place in a lesson (seen explainers/worked examples,
+/// last viewed explainer). `checkpoint_best_pct` and `checkpoint_passed` in
+/// `progress` are ignored: the exam gate reads them, so only the graded
+/// checkpoint path (`submit_checkpoint`) writes them. A new row starts at 0 /
+/// not passed; an existing row keeps its stored values.
+pub(crate) async fn save_progress(
+    pool: &Pool<Sqlite>,
+    set_id: &str,
+    lesson_id: &str,
+    progress: &LessonProgress,
+) -> Result<(), String> {
     let now = chrono::Utc::now().to_rfc3339();
     sqlx::query(
         "INSERT INTO lesson_progress \
-         (lesson_set_id, lesson_id, explainers_seen, worked_examples_seen, checkpoint_best_pct, \
-          checkpoint_passed, last_viewed_explainer_id, started_at, updated_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE((SELECT started_at FROM lesson_progress WHERE lesson_set_id=? AND lesson_id=?), ?), ?) \
+         (lesson_set_id, lesson_id, explainers_seen, worked_examples_seen, \
+          last_viewed_explainer_id, started_at, updated_at) \
+         VALUES (?, ?, ?, ?, ?, COALESCE((SELECT started_at FROM lesson_progress WHERE lesson_set_id=? AND lesson_id=?), ?), ?) \
          ON CONFLICT(lesson_set_id, lesson_id) DO UPDATE SET \
           explainers_seen=excluded.explainers_seen, worked_examples_seen=excluded.worked_examples_seen, \
-          checkpoint_best_pct=MAX(lesson_progress.checkpoint_best_pct, excluded.checkpoint_best_pct), \
-          checkpoint_passed=(lesson_progress.checkpoint_passed OR excluded.checkpoint_passed), \
           last_viewed_explainer_id=excluded.last_viewed_explainer_id, updated_at=excluded.updated_at",
     )
-    .bind(&set_id)
-    .bind(&lesson_id)
+    .bind(set_id)
+    .bind(lesson_id)
     .bind(serde_json::to_string(&progress.explainers_seen).unwrap_or_else(|_| "[]".into()))
     .bind(serde_json::to_string(&progress.worked_examples_seen).unwrap_or_else(|_| "[]".into()))
-    .bind(progress.checkpoint_best_pct)
-    .bind(progress.checkpoint_passed as i64)
     .bind(&progress.last_viewed_explainer_id)
-    .bind(&set_id)
-    .bind(&lesson_id)
+    .bind(set_id)
+    .bind(lesson_id)
     .bind(&now)
     .bind(&now)
-    .execute(&pool)
+    .execute(pool)
     .await
     .map_err(|e| format!("Couldn't save your progress: {}", e))?;
     Ok(())
@@ -472,9 +483,19 @@ pub async fn lessons_submit_checkpoint(
     lesson_id: String,
     answers: Vec<SubmittedAnswer>,
 ) -> Result<CheckpointResult, String> {
-    let pool = pool_of(&state);
-    let dir = dir_path_of(&pool, &set_id).await?;
-    let lesson = load_lesson(&dir, &lesson_id)?;
+    submit_checkpoint(&pool_of(&state), &set_id, &lesson_id, answers).await
+}
+
+/// Grade a checkpoint in Rust and record the result. This is the only writer
+/// of `lesson_progress.checkpoint_best_pct` / `checkpoint_passed`.
+pub(crate) async fn submit_checkpoint(
+    pool: &Pool<Sqlite>,
+    set_id: &str,
+    lesson_id: &str,
+    answers: Vec<SubmittedAnswer>,
+) -> Result<CheckpointResult, String> {
+    let dir = dir_path_of(pool, set_id).await?;
+    let lesson = load_lesson(&dir, lesson_id)?;
 
     let ScoredCheckpoint { presented, graded, score_pct, passed } = score_checkpoint(&lesson, answers);
     let by_id: HashMap<&str, &QuizItem> = lesson.checkpoint.items.iter().map(|i| (i.id.as_str(), i)).collect();
@@ -488,7 +509,7 @@ pub async fn lessons_submit_checkpoint(
         .iter()
         .filter_map(|a| by_id.get(a.item_id.as_str()).map(|i| (*i).clone()))
         .collect();
-    let _ = grade_and_update_mastery(&pool, &set_id, &presented_items, &presented, passed).await;
+    let _ = grade_and_update_mastery(pool, set_id, &presented_items, &presented, passed).await;
 
     // Persist best score + passed flag on the lesson's progress row.
     let now = chrono::Utc::now().to_rfc3339();
@@ -500,13 +521,13 @@ pub async fn lessons_submit_checkpoint(
           checkpoint_passed=(lesson_progress.checkpoint_passed OR excluded.checkpoint_passed), \
           updated_at=excluded.updated_at",
     )
-    .bind(&set_id)
-    .bind(&lesson_id)
+    .bind(set_id)
+    .bind(lesson_id)
     .bind(score_pct)
     .bind(passed as i64)
     .bind(&now)
     .bind(&now)
-    .execute(&pool)
+    .execute(pool)
     .await
     .map_err(|e| e.to_string())?;
 
@@ -687,17 +708,32 @@ pub async fn lessons_submit_diagnostic(
     set_id: String,
     answers: Vec<SubmittedAnswer>,
 ) -> Result<Vec<GradedItem>, String> {
-    let pool = pool_of(&state);
-    let dir = dir_path_of(&pool, &set_id).await?;
+    submit_diagnostic(&pool_of(&state), &set_id, answers).await
+}
+
+pub(crate) async fn submit_diagnostic(
+    pool: &Pool<Sqlite>,
+    set_id: &str,
+    answers: Vec<SubmittedAnswer>,
+) -> Result<Vec<GradedItem>, String> {
+    let dir = dir_path_of(pool, set_id).await?;
     let set = load_set(&dir)?;
     let diagnostic = set.diagnostic.ok_or("This lesson set has no diagnostic")?;
-    // Count correct per concept, then seed mastery.
-    let by_id: HashMap<&str, &QuizItem> = diagnostic.items.iter().map(|i| (i.id.as_str(), i)).collect();
+    // Count correct per concept, then seed mastery. Grade every diagnostic
+    // item exactly once (its first posted answer; omitted → wrong), so a
+    // repeated or short submission cannot seed a concept as mastered.
+    let mut by_answer: HashMap<&str, &SubmittedAnswer> = HashMap::new();
+    for a in &answers {
+        by_answer.entry(a.item_id.as_str()).or_insert(a);
+    }
     let mut per_concept: HashMap<String, (u32, u32)> = HashMap::new();
     let mut graded = Vec::new();
-    for a in &answers {
-        let Some(item) = by_id.get(a.item_id.as_str()) else { continue };
-        let g = crate::lessons::grade::grade_item(item, &to_given(item, a));
+    for item in &diagnostic.items {
+        let given = match by_answer.get(item.id.as_str()) {
+            Some(a) => to_given(item, a),
+            None => to_given(item, &SubmittedAnswer::default()),
+        };
+        let g = crate::lessons::grade::grade_item(item, &given);
         let correct = g.is_full();
         for cid in &item.concept_ids {
             let e = per_concept.entry(cid.clone()).or_insert((0, 0));
@@ -706,11 +742,11 @@ pub async fn lessons_submit_diagnostic(
                 e.0 += 1;
             }
         }
-        graded.push(GradedItem { item_id: a.item_id.clone(), earned: g.earned, possible: g.possible, correct });
+        graded.push(GradedItem { item_id: item.id.clone(), earned: g.earned, possible: g.possible, correct });
     }
     for (cid, (correct, total)) in per_concept {
         let m = crate::lessons::mastery::seed_from_diagnostic(correct, total);
-        save_mastery(&pool, &set_id, &cid, &m).await?;
+        save_mastery(pool, set_id, &cid, &m).await?;
     }
     Ok(graded)
 }
@@ -838,25 +874,28 @@ async fn recent_item_ids(pool: &Pool<Sqlite>, set_id: &str) -> HashSet<String> {
 
 #[tauri::command(rename_all = "camelCase")]
 pub async fn lessons_start_exam(state: State<'_, AppState>, set_id: String) -> Result<StartedExam, String> {
-    let pool = pool_of(&state);
-    let dir = dir_path_of(&pool, &set_id).await?;
+    start_exam(&pool_of(&state), &set_id).await
+}
+
+pub(crate) async fn start_exam(pool: &Pool<Sqlite>, set_id: &str) -> Result<StartedExam, String> {
+    let dir = dir_path_of(pool, set_id).await?;
     let set = load_set(&dir)?;
 
     // Gate: all lessons' checkpoints must be passed. Count only progress rows
     // whose lesson_id is in the CURRENT set.lessons, so a stale progress row for
     // a lesson id no longer in the set cannot inflate the pass count.
-    let passed = passed_checkpoints_in_set(&pool, &set_id, &set.lessons).await;
+    let passed = passed_checkpoints_in_set(pool, set_id, &set.lessons).await;
     if passed < set.lessons.len() {
         return Err("Pass every lesson checkpoint before the exam unlocks.".into());
     }
 
     let attempt_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM exam_attempts WHERE lesson_set_id = ?")
-        .bind(&set_id)
-        .fetch_one(&pool)
+        .bind(set_id)
+        .fetch_one(pool)
         .await
         .unwrap_or(0);
-    let recent = recent_item_ids(&pool, &set_id).await;
-    let chosen_ids = exam::select_items(&set.exam, &set_id, attempt_count as u64, &recent);
+    let recent = recent_item_ids(pool, set_id).await;
+    let chosen_ids = exam::select_items(&set.exam, set_id, attempt_count as u64, &recent);
     let by_id: HashMap<&str, &QuizItem> = set.exam.items.iter().map(|i| (i.id.as_str(), i)).collect();
     let items: Vec<QuizItem> = chosen_ids.iter().filter_map(|id| by_id.get(id.as_str()).map(|i| (*i).clone())).collect();
 
@@ -870,10 +909,10 @@ pub async fn lessons_start_exam(state: State<'_, AppState>, set_id: String) -> R
          VALUES (?, ?, ?, '[]', ?)",
     )
     .bind(&attempt_id)
-    .bind(&set_id)
+    .bind(set_id)
     .bind(&now)
     .bind(&selected_json)
-    .execute(&pool)
+    .execute(pool)
     .await
     .map_err(|e| e.to_string())?;
 
@@ -1062,15 +1101,22 @@ pub async fn lessons_get_progress(
     set_id: String,
     lesson_id: String,
 ) -> Result<Option<LessonProgress>, String> {
-    let pool = pool_of(&state);
+    get_progress(&pool_of(&state), &set_id, &lesson_id).await
+}
+
+pub(crate) async fn get_progress(
+    pool: &Pool<Sqlite>,
+    set_id: &str,
+    lesson_id: &str,
+) -> Result<Option<LessonProgress>, String> {
     let row = sqlx::query(
         "SELECT explainers_seen, worked_examples_seen, checkpoint_best_pct, \
          checkpoint_passed, last_viewed_explainer_id \
          FROM lesson_progress WHERE lesson_set_id = ? AND lesson_id = ?",
     )
-    .bind(&set_id)
-    .bind(&lesson_id)
-    .fetch_optional(&pool)
+    .bind(set_id)
+    .bind(lesson_id)
+    .fetch_optional(pool)
     .await
     .map_err(|e| e.to_string())?;
     Ok(row.map(|r| {

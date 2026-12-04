@@ -17,6 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Lessons trainer results are announced.** The adaptive trainer's
   Correct / Not quite verdict now reads out through a `role="status"`
   region, like checkpoint and exam results (WCAG 4.1.3).
+- **Lessons final exam unlocks only on graded checkpoints.** Saving lesson
+  progress can no longer mark a checkpoint passed or raise its best score;
+  only a checkpoint graded in Rust sets them, so the exam and certificate
+  can't be unlocked without passing all checkpoints. The placement
+  diagnostic likewise grades each question once, with unanswered questions
+  wrong, so a repeated correct answer can't mark a concept mastered.
 
 ## [Mac 3.9.0 (47) · iOS 1.1.0 (12)] - 2026-10-23
 
