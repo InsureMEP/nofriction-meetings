@@ -12,6 +12,9 @@ const WATCHED: &[&str] = &[
     "::meeting_apps",
     "::recording_state",
     "::commands::today",
+    "::day_notes",
+    "::login_item",
+    "::commands::always_on",
 ];
 
 static LINES: Lazy<Mutex<Vec<String>>> = Lazy::new(|| Mutex::new(Vec::new()));

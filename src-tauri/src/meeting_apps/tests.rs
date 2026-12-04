@@ -345,3 +345,12 @@ fn settings_list_names_the_browser_for_meet() {
         ]
     );
 }
+
+/// Host names live only in the table (policy guard check 4): the Meet
+/// window rule and the default-browser probe read them from there.
+#[test]
+fn meet_hosts_come_from_the_table() {
+    assert_eq!(meet_hosts(), &["meet.google.com"]);
+    assert_eq!(browser_probe_url(), "https://meet.google.com");
+    assert!(meet_any("abc-defg-hij - meet.google.com"));
+}

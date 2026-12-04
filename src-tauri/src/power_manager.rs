@@ -423,6 +423,78 @@ impl Drop for PowerManager {
     }
 }
 
+/// The internal battery's charge and whether the Mac is on power
+/// (docs/AUTO_RECORDING.md §6.7: Always on pauses below 20% on battery).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Battery {
+    /// 0 to 100
+    pub percent: u8,
+    /// On the power adapter (charging or full)
+    pub on_power: bool,
+}
+
+/// The internal battery, read from IOKit's power sources (both flavors;
+/// allowed in the sandbox). None on a Mac without a battery.
+#[cfg(target_os = "macos")]
+pub fn battery() -> Option<Battery> {
+    use core_foundation::array::{CFArray, CFArrayRef};
+    use core_foundation::base::{CFType, CFTypeRef, TCFType};
+    use core_foundation::dictionary::{CFDictionary, CFDictionaryRef};
+    use core_foundation::number::CFNumber;
+    use core_foundation::string::CFString;
+    #[link(name = "IOKit", kind = "framework")]
+    extern "C" {
+        fn IOPSCopyPowerSourcesInfo() -> CFTypeRef;
+        fn IOPSCopyPowerSourcesList(blob: CFTypeRef) -> CFArrayRef;
+        fn IOPSGetPowerSourceDescription(blob: CFTypeRef, ps: CFTypeRef) -> CFDictionaryRef;
+    }
+    unsafe {
+        let raw = IOPSCopyPowerSourcesInfo();
+        if raw.is_null() {
+            return None;
+        }
+        let blob = CFType::wrap_under_create_rule(raw);
+        let list = IOPSCopyPowerSourcesList(blob.as_CFTypeRef());
+        if list.is_null() {
+            return None;
+        }
+        let list: CFArray<CFType> = CFArray::wrap_under_create_rule(list);
+        for ps in list.iter() {
+            let d = IOPSGetPowerSourceDescription(blob.as_CFTypeRef(), ps.as_CFTypeRef());
+            if d.is_null() {
+                continue;
+            }
+            let d: CFDictionary<CFString, CFType> = CFDictionary::wrap_under_get_rule(d);
+            let text = |k: &'static str| {
+                d.find(&CFString::from_static_string(k))
+                    .and_then(|v| v.downcast::<CFString>())
+                    .map(|s| s.to_string())
+            };
+            let num = |k: &'static str| {
+                d.find(&CFString::from_static_string(k))
+                    .and_then(|v| v.downcast::<CFNumber>())
+                    .and_then(|n| n.to_i64())
+            };
+            if text("Type").as_deref() != Some("InternalBattery") {
+                continue;
+            }
+            let (Some(current), Some(max)) = (num("Current Capacity"), num("Max Capacity").filter(|m| *m > 0)) else {
+                continue;
+            };
+            return Some(Battery {
+                percent: (current * 100 / max).clamp(0, 100) as u8,
+                on_power: text("Power Source State").as_deref() == Some("AC Power"),
+            });
+        }
+        None
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn battery() -> Option<Battery> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -431,6 +503,14 @@ mod tests {
     fn test_power_manager_creation() {
         let pm = PowerManager::new();
         assert_eq!(pm.get_state(), PowerState::Active);
+    }
+
+    /// The IOKit read works on any Mac: a laptop's battery, or None.
+    #[test]
+    fn battery_is_read_or_absent() {
+        if let Some(b) = battery() {
+            assert!(b.percent <= 100, "{:?}", b);
+        }
     }
 
     #[test]

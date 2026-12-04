@@ -1382,6 +1382,8 @@ impl DatabaseManager {
             // Recording-derived (generated) lesson sets cascade with the
             // recording (docs/LESSONS.md §11.4); seed/imported are untouched.
             crate::lessons::purge_for_meeting(&mut conn, id).await?;
+            // Your day made from it is deleted; the day keeps its marker
+            crate::day_notes::purge_for_meeting(&mut conn, id).await?;
         }
 
         sqlx::query("DELETE FROM meetings WHERE id = ?")

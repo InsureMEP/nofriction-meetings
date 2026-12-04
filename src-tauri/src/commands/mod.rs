@@ -21,6 +21,8 @@ pub mod capture_sources;
 pub mod people;
 // Today: the day's plan, rules, meeting apps (docs/AUTO_RECORDING.md §6.3)
 pub mod today;
+// Always on, the recording notice, Open at login, Your day (docs/AUTO_RECORDING.md §6.3)
+pub mod always_on;
 #[cfg(test)]
 mod start_tests;
 pub use vault::*;
@@ -502,6 +504,12 @@ fn ui_plan(mut p: crate::timed_recording::StartPlan) -> crate::timed_recording::
 static START_LOCK: once_cell::sync::Lazy<tokio::sync::Mutex<()>> =
     once_cell::sync::Lazy::new(|| tokio::sync::Mutex::new(()));
 
+/// A start is under way (between its busy check and its capture running):
+/// Always on must not take the microphone back meanwhile.
+pub fn start_in_progress() -> bool {
+    START_LOCK.try_lock().is_err()
+}
+
 /// Create the recording's row, then run `body`; if `body` fails the row is
 /// deleted, so a failed start leaves no empty recording (§11).
 pub(crate) async fn with_new_meeting<T, F, Fut>(
@@ -535,16 +543,34 @@ pub async fn start_recording_core(
     app: &AppHandle,
     plan: Option<crate::timed_recording::StartPlan>,
 ) -> Result<String, StartError> {
-    use crate::recording_kind::{self};
     use crate::recording_state::{self, Active};
-    let _one = START_LOCK.lock().await;
+    let one = START_LOCK.lock().await;
     let state = app.try_state::<AppState>().ok_or(StartError::NotReady)?;
     let state: &AppState = &state;
-    match recording_state::active_for(state) {
+    let yielded = match recording_state::active_for(state) {
         Active::Recording { .. } => return Err(StartError::Busy),
-        Active::AlwaysOn { .. } => crate::always_on::live::yield_now(app).await,
-        Active::None => {}
+        Active::AlwaysOn { .. } => {
+            crate::always_on::live::yield_now(app).await;
+            true
+        }
+        Active::None => false,
+    };
+    let started = start_after_yield(app, state, plan).await;
+    drop(one);
+    // A start that failed gives the microphone back
+    if yielded && started.is_err() {
+        crate::always_on::live::resume_after_recording().await;
     }
+    started
+}
+
+/// `start_recording_core` once nothing holds the microphone.
+async fn start_after_yield(
+    app: &AppHandle,
+    state: &AppState,
+    plan: Option<crate::timed_recording::StartPlan>,
+) -> Result<String, StartError> {
+    use crate::recording_kind::{self};
     let started_by = plan.as_ref().and_then(|p| p.started_by.clone());
     let plan_item_id = plan.as_ref().and_then(|p| p.plan_item_id.clone());
     let by_today = started_by.as_deref() == Some("today");
@@ -1169,6 +1195,12 @@ pub async fn stop_recording_from_backend(app: &AppHandle) -> Result<(), String> 
 
 /// Shared stop path (UI Stop, tray, and backend auto-stop).
 pub async fn stop_recording_core(state: &AppState) -> Result<(), String> {
+    // Under Always on, Stop finishes the open conversation (through
+    // finish_meeting) and Always on keeps listening; Turn off is its own
+    if matches!(crate::recording_state::active(), crate::recording_state::Active::AlwaysOn { .. }) {
+        crate::always_on::live::end_conversation().await;
+        return Ok(());
+    }
     let was_recording = {
         let engine = state.capture_engine.read();
         engine.get_status().is_recording
@@ -1775,15 +1807,20 @@ pub async fn get_meeting(
 /// Delete a meeting
 #[tauri::command(rename_all = "camelCase")]
 pub async fn delete_meeting(meeting_id: String, state: State<'_, AppState>) -> Result<(), String> {
-    state
-        .database
-        .delete_meeting(&meeting_id)
+    delete_recording(&state.database, &meeting_id).await
+}
+
+/// The Recordings list's Delete (after its undo window), also used by Keep
+/// Always on for: the row with its transcript and AI outputs (the sync
+/// tombstone is written by the delete trigger) and its file folders.
+pub async fn delete_recording(db: &crate::database::DatabaseManager, meeting_id: &str) -> Result<(), String> {
+    db.delete_meeting(meeting_id)
         .await
         .map_err(|e| format!("Failed to delete meeting: {}", e))?;
 
     // Rows in other tables go with ON DELETE CASCADE; the meeting's files
     // (screenshots, screen video, cached frames) go here.
-    let dirs = meeting_file_dirs(&crate::paths::app_data_dir(), &crate::paths::app_cache_dir(), &meeting_id);
+    let dirs = meeting_file_dirs(&crate::paths::app_data_dir(), &crate::paths::app_cache_dir(), meeting_id);
     let mut failed = 0;
     for d in dirs.iter().filter(|d| d.exists()) {
         if let Err(e) = std::fs::remove_dir_all(d) {

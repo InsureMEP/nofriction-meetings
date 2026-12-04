@@ -209,7 +209,8 @@ mod provider_tests {
     fn a_fixed_recording_gets_every_segment_and_always_on_none_yet() {
         let t = chrono::Utc::now();
         assert_eq!(MeetingResolver::Fixed("m1".into()).resolve(t).as_deref(), Some("m1"));
-        // Always on's conversations arrive with FEAT-002; until then nothing is stored
+        // Always on off (and no app): nothing is stored, no row is made.
+        // The row at the first kept line: always_on.rs tests
         assert_eq!(MeetingResolver::AlwaysOn.resolve(t), None);
     }
 }

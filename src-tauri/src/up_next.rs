@@ -614,6 +614,9 @@ pub mod live {
             loop {
                 // Today first: one loop decides every start (autorecord.rs)
                 crate::autorecord::live::tick_app(&app).await;
+                // Then Always on (always_on.rs) and Your day by itself (day_notes.rs)
+                crate::always_on::live::tick_app(&app).await;
+                crate::day_notes::auto::tick_app(&app).await;
                 if let Some(state) = app.try_state::<AppState>() {
                     sample_calls(&state).await;
                     let next = compute(&state).await;

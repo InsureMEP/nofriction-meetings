@@ -132,15 +132,31 @@ where
     }
 }
 
+/// "9:14 AM" / "12:05 PM".
+fn is_clock(s: &str) -> bool {
+    let Some((hm, half)) = s.split_once(' ') else { return false };
+    let Some((h, m)) = hm.split_once(':') else { return false };
+    matches!(half, "AM" | "PM")
+        && (1..=2).contains(&h.len())
+        && h.parse::<u32>().map(|h| (1..=12).contains(&h)).unwrap_or(false)
+        && m.len() == 2
+        && m.parse::<u32>().map(|m| m < 60).unwrap_or(false)
+}
+
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /// A title the app made up (so linking a calendar event may replace it):
-/// "Meeting 2026-09-24 09:01" (earlier builds) or "<type or notebook> — Oct 7".
+/// "Meeting 2026-09-24 09:01" (earlier builds), "<type or notebook> — Oct 7"
+/// or an Always on conversation's "Always on — Dec 3, 9:14 AM".
 pub fn is_untitled_title(title: &str) -> bool {
     if title.starts_with("Meeting 20") && title.len() <= "Meeting 2026-09-24 09:01".len() {
         return true;
     }
     let Some((head, date)) = title.rsplit_once(" — ") else { return false };
+    let date = match date.split_once(", ") {
+        Some((d, time)) if is_clock(time) => d,
+        _ => date,
+    };
     let mut parts = date.split(' ');
     let (Some(month), Some(day), None) = (parts.next(), parts.next(), parts.next()) else { return false };
     !head.trim().is_empty()
@@ -388,10 +404,27 @@ mod tests {
         let dec25 = Utc.with_ymd_and_hms(2026, 12, 25, 23, 0, 0).unwrap();
         assert_eq!(untitled_title(RecordingKind::Personal, Some("Health"), &dec25), "Health — Dec 25");
 
-        for t in ["Class — Oct 7", "BIO 101 — Dec 25", "Meeting 2026-09-24 09:01", "Acme — project — Jan 31"] {
+        for t in [
+            "Class — Oct 7",
+            "BIO 101 — Dec 25",
+            "Meeting 2026-09-24 09:01",
+            "Acme — project — Jan 31",
+            "Always on — Dec 3, 9:14 AM",
+            "Always on — Dec 13, 12:05 PM",
+        ] {
             assert!(is_untitled_title(t), "{}", t);
         }
-        for t in ["Weekly sync", "Class — October 7", "— Oct 7", "Class — Oct 77", "Class — Oct 7 2026", "Class — Foo 7"] {
+        for t in [
+            "Weekly sync",
+            "Class — October 7",
+            "— Oct 7",
+            "Class — Oct 77",
+            "Class — Oct 7 2026",
+            "Class — Foo 7",
+            "Always on — Dec 3, 9:14",
+            "Always on — Dec 3, 13:14 PM",
+            "Class — Oct 7, lunch",
+        ] {
             assert!(!is_untitled_title(t), "{}", t);
         }
         // Every made-up title is recognised

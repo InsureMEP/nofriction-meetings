@@ -54,6 +54,12 @@ test("making a lesson has its own key (iOS ProFeature.swift has the same one)", 
     assert.equal(proFeatureFromError("PRO_REQUIRED:lessons: Making lessons is part of noFriction Pro."), "lessons");
 });
 
+test("Your day has its own key (iOS ProFeature.swift has the same one)", () => {
+    assert.ok(PRO_FEATURE_KEYS.includes("your_day"));
+    assert.equal(paywallHeadline("your_day"), "Your day is part of noFriction Pro");
+    assert.equal(groupFor("your_day"), "study");
+    assert.equal(proFeatureFromError("PRO_REQUIRED:your_day: Your day is part of noFriction Pro."), "your_day");
+});
 test("copy: Free keeps recording, microphone transcription, search, Delete/Strike and export", () => {
     for (const w of ["recording", "microphone transcription", "search", "Delete and Strike", "JSON export"]) {
         assert.ok(FREE_SUMMARY.includes(w), w);

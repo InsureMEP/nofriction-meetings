@@ -117,6 +117,8 @@ pub mod autorecord;
 pub mod always_on;
 pub mod meeting_apps;
 pub mod recording_state;
+pub mod day_notes;
+pub mod login_item;
 #[cfg(test)]
 pub(crate) mod test_log;
 
@@ -505,6 +507,8 @@ pub fn run() {
             space::commands::start_housekeeping(handle.clone());
             // Up next: the calendar, the user's routine and call apps (up_next.rs)
             up_next::live::start_monitor(handle.clone());
+            // Keep Always on for: 90 s after launch, then daily (always_on.rs)
+            always_on::retention::start(handle.clone());
             // StoreKit: start the Transaction.updates listener and load the
             // current entitlement (no-op outside the `mas` build).
             store::start(handle.clone());
@@ -1021,6 +1025,21 @@ pub fn run() {
             commands::today::today_rule_add,
             commands::today::today_rule_delete,
             commands::today::meeting_apps_installed,
+            // Always on, notice, Open at login, Your day (docs/AUTO_RECORDING.md §6.3)
+            commands::always_on::always_on_set,
+            commands::always_on::always_on_status,
+            commands::always_on::always_on_pause,
+            commands::always_on::always_on_resume,
+            commands::always_on::quiet_hours_set,
+            commands::always_on::always_on_keep_set,
+            commands::always_on::always_on_keep_preview,
+            commands::always_on::recording_notice_get,
+            commands::always_on::recording_notice_set,
+            commands::always_on::recording_notice_copy,
+            commands::always_on::login_item_status,
+            commands::always_on::login_item_set,
+            commands::always_on::your_day_get,
+            commands::always_on::your_day_make,
         ])
         .on_window_event(|window, event| {
             match event {

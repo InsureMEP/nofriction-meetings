@@ -56,7 +56,18 @@ fn slack_own(t: &str) -> bool {
     t.contains("huddle")
 }
 fn meet_any(t: &str) -> bool {
-    t.starts_with("meet - ") || t.contains("google meet") || t.contains("meet.google.com")
+    t.starts_with("meet - ")
+        || t.contains("google meet")
+        || meet_hosts().iter().any(|h| t.contains(h))
+}
+
+/// Google Meet's link hosts, from the table (host names live only there).
+fn meet_hosts() -> &'static [&'static str] {
+    MEETING_APPS
+        .iter()
+        .find(|a| a.web_only)
+        .map(|a| a.hosts)
+        .unwrap_or(&[])
 }
 fn whereby_any(t: &str) -> bool {
     t.contains("whereby")
@@ -300,8 +311,13 @@ pub static MEETING_APPS: &[MeetingApp] = &[
 ];
 
 /// The link Launch Services is asked about to find the default browser
-/// (asked, never opened).
-const BROWSER_PROBE_URL: &str = "https://meet.google.com";
+/// (asked, never opened): a Google Meet link, its host from the table.
+fn browser_probe_url() -> String {
+    format!(
+        "https://{}",
+        meet_hosts().first().copied().unwrap_or_default()
+    )
+}
 
 /// Our own bundle id prefixes: never a call app.
 const OWN_BUNDLE_PREFIXES: &[&str] = &["com.nofriction.", "ai.nofriction."];
@@ -521,7 +537,7 @@ fn lookup_installed() -> Installed {
                 out.apps.push(a.name);
             }
         }
-        let probe: *mut Object = msg_send![class!(NSURL), URLWithString: ns(BROWSER_PROBE_URL)];
+        let probe: *mut Object = msg_send![class!(NSURL), URLWithString: ns(&browser_probe_url())];
         if !probe.is_null() {
             let app_url: *mut Object = msg_send![ws, URLForApplicationToOpenURL: probe];
             if !app_url.is_null() {

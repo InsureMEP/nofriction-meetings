@@ -101,6 +101,36 @@ def body_after(text, signature):
                 return text[i:j + 1]
     return None
 
+def rust_strings(code):
+    """The string literals of Rust source (comments, char literals and lifetimes skipped)."""
+    out, i, n = [], 0, len(code)
+    while i < n:
+        if code.startswith('//', i):
+            j = code.find('\n', i)
+            i = n if j < 0 else j
+        elif code.startswith('/*', i):
+            j = code.find('*/', i + 2)
+            i = n if j < 0 else j + 2
+        elif code[i] == 'r' and (i == 0 or not (code[i - 1].isalnum() or code[i - 1] == '_')) and re.match(r'r#*"', code[i:]):
+            m = re.match(r'r(#*)"', code[i:])
+            end = '"' + m.group(1)
+            j = code.find(end, i + m.end())
+            j = n if j < 0 else j
+            out.append(code[i + m.end():j])
+            i = j + len(end)
+        elif code[i] == '"':
+            j = i + 1
+            while j < n and code[j] != '"':
+                j += 2 if code[j] == '\\' else 1
+            out.append(code[i + 1:j])
+            i = j + 1
+        elif code[i] == "'":
+            m = re.match(r"'(?:\\.|[^\\'])'", code[i:])
+            i += m.end() if m else 1
+        else:
+            i += 1
+    return out
+
 def audit(root):
     errors = []
     def need(condition, message):
@@ -522,6 +552,37 @@ def audit(root):
          'Naming the other side is only for a two-person event with a real name, and marked "(likely)" (live::other_side)')
     need('crate::quick_note::answer_purged(meeting_id);' in body_after((root / 'src-tauri/src/chat.rs').read_text(), r'pub async fn purge_for_meeting\('),
          'Purging a recording\'s chat closes an answer card about it (chat::purge_for_meeting)')
+
+    # --- Today and Always on (docs/AUTO_RECORDING.md §10.4) -------------------
+    # 3. Your day sends through the single AI gate and nothing else, and its
+    #    notes go with Delete and Strike (live database and every backup).
+    day_rs = (root / 'src-tauri/src/day_notes.rs').read_text()
+    day_code = re.split(r'#\[cfg\(test\)\]\s*mod \w+', day_rs, maxsplit=1)[0]
+    need(len(re.findall(r'\bai::client::complete\(', day_code)) == 1,
+         'day_notes.rs: Your day sends through ai::client::complete, once (the click\'s completer)')
+    need(not re.search(r'\b(?:reqwest|ureq|hyper|vlm_client|ai_client)\b|https?://'
+                       r'|\b(?:complete_text|complete_text_stream|complete_stream|complete_vision|complete_vision_if|complete_if|run_stream)\('
+                       r'|client::run\(|Msg::user_with_image\(', day_code),
+         'day_notes.rs sends nothing but through ai::client::complete (and study::BackgroundCompleter for the automatic run)')
+    purge_live = body_after(redaction_rs, r'pub async fn redact_ai_outputs\(') or ''
+    purge_backup = body_after(redaction_rs, r'async fn purge_one_backup\(') or ''
+    need('crate::day_notes::purge_for_meeting(' in purge_live and 'crate::day_notes::purge_for_meeting(' in purge_backup,
+         'redaction.rs must purge Your day (day_notes::purge_for_meeting) in redact_ai_outputs and in purge_one_backup')
+    need('crate::day_notes::purge_for_meeting(' in (body_after(database_rs, r'pub async fn delete_meeting\(') or ''),
+         'Deleting a recording must purge the Your day made from it (DatabaseManager::delete_meeting)')
+    # 4. No new URL or host in the Today and Always on modules: host names only
+    #    as match patterns inside the MEETING_APPS table (nothing there is fetched).
+    meeting_apps_table = ('src-tauri/src/meeting_apps.rs', r'pub static MEETING_APPS: &\[MeetingApp\] = &\[', '\n];')
+    host_literal = re.compile(r'https?://[A-Za-z0-9\[]|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|us|io|net|org|ai|app|gg|tv|me|co|dev|live|so)\b(?!\s*\()', re.I)
+    for rel in ('src-tauri/src/autorecord.rs', 'src-tauri/src/always_on.rs', 'src-tauri/src/meeting_apps.rs'):
+        text = table_block(root, meeting_apps_table)[0] if rel == meeting_apps_table[0] else (root / rel).read_text()
+        code = re.split(r'#\[cfg\(test\)\]\s*mod \w+', text, maxsplit=1)[0]
+        for lit in rust_strings(code):
+            m = host_literal.search(lit)
+            if m:
+                errors.append(f'{rel}: a URL or host ({m.group(0)}) outside the MEETING_APPS table')
+    _, apps_block = table_block(root, meeting_apps_table)
+    need(apps_block is not None and 'meet.google.com' in apps_block, 'meeting_apps.rs: the MEETING_APPS table is missing')
 
     # --- Bundled environment files; watch app ------------------------------
     for name in ('tauri.conf.json', 'tauri.mas.conf.json'):

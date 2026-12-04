@@ -787,6 +787,16 @@ impl LocalWhisperProvider {
                 // A recording's fixed id, or Always on's conversation (made
                 // at its first kept segment)
                 let mid = job.meeting.as_ref().and_then(|m| m.resolve(segment_start));
+                if mid.is_none() && job.meeting == Some(MeetingResolver::AlwaysOn) {
+                    // Its conversation's row couldn't be made: kept in memory
+                    // and written with the row (always_on.rs, §11)
+                    crate::always_on::live::hold(crate::always_on::HeldSegment {
+                        text: text.clone(),
+                        start: segment_start,
+                        word_timings: word_timings.clone(),
+                        side: crate::audio_source::side_of(segment_start, duration),
+                    });
+                }
                 if let (Some(db), Some(mid)) = (db, mid) {
                     let t = text.clone();
                     // Which side it was said on: this Mac's microphone or

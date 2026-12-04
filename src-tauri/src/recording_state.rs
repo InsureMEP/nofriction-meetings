@@ -47,6 +47,23 @@ pub fn take() -> Active {
     std::mem::replace(&mut *ACTIVE.lock(), Active::None)
 }
 
+/// Always on listens (with its open conversation), unless a recording holds
+/// the microphone (`always_on::live`).
+pub fn set_always_on(conversation: Option<String>) {
+    let mut a = ACTIVE.lock();
+    if !a.is_recording() {
+        *a = Active::AlwaysOn { conversation };
+    }
+}
+
+/// Always on stopped listening (paused, yielded, turned off).
+pub fn clear_always_on() {
+    let mut a = ACTIVE.lock();
+    if matches!(*a, Active::AlwaysOn { .. }) {
+        *a = Active::None;
+    }
+}
+
 /// What is set, checked against the capture engine: a recording whose
 /// engine stopped is over, and a running engine nobody claimed (a start
 /// path that predates this) counts as the owner's recording.
