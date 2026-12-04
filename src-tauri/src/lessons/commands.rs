@@ -422,28 +422,32 @@ pub struct CheckpointResult {
     pub graded: Vec<GradedItem>,
 }
 
-#[tauri::command(rename_all = "camelCase")]
-pub async fn lessons_submit_checkpoint(
-    state: State<'_, AppState>,
-    set_id: String,
-    lesson_id: String,
-    answers: Vec<SubmittedAnswer>,
-) -> Result<CheckpointResult, String> {
-    let pool = pool_of(&state);
-    let dir = dir_path_of(&pool, &set_id).await?;
-    let lesson = load_lesson(&dir, &lesson_id)?;
+pub(crate) struct ScoredCheckpoint {
+    /// The submitted answers that map to the checkpoint bank.
+    pub presented: Vec<SubmittedAnswer>,
+    pub graded: Vec<GradedItem>,
+    pub score_pct: f64,
+    pub passed: bool,
+}
 
-    // Score against the items the learner was presented, not the posted subset:
-    // grade only the submitted answers that map to the checkpoint bank, but hold
-    // the denominator to at least `presentCount` so a short submission cannot
-    // game the 80% pass. Unaccounted presented slots count as zero.
+/// Grade a checkpoint submission purely (no mastery side effects) so `passed`
+/// can gate the review-ladder advance in the single mastery update that follows.
+///
+/// Score against the items the learner was presented, not the posted subset:
+/// grade only the distinct submitted answers that map to the checkpoint bank, but hold
+/// the denominator to at least `presentCount` so a short submission cannot
+/// game the 80% pass. Unaccounted presented slots count as zero.
+pub(crate) fn score_checkpoint(lesson: &Lesson, answers: Vec<SubmittedAnswer>) -> ScoredCheckpoint {
+    // Each bank item counts once (its first posted answer), so one correct
+    // answer repeated per slot cannot fill the denominator.
     let bank_ids: HashSet<&str> = lesson.checkpoint.items.iter().map(|i| i.id.as_str()).collect();
-    let presented: Vec<SubmittedAnswer> =
-        answers.into_iter().filter(|a| bank_ids.contains(a.item_id.as_str())).collect();
+    let mut seen: HashSet<String> = HashSet::new();
+    let presented: Vec<SubmittedAnswer> = answers
+        .into_iter()
+        .filter(|a| bank_ids.contains(a.item_id.as_str()) && seen.insert(a.item_id.clone()))
+        .collect();
     let present_count = lesson.checkpoint.present_count.max(1) as usize;
 
-    // Grade purely first (no mastery side effects) so `passed` can gate the
-    // review-ladder advance in the single mastery update that follows.
     let by_id: HashMap<&str, &QuizItem> = lesson.checkpoint.items.iter().map(|i| (i.id.as_str(), i)).collect();
     let mut graded: Vec<GradedItem> = Vec::new();
     for a in &presented {
@@ -458,6 +462,22 @@ pub async fn lessons_submit_checkpoint(
     let possible = graded_possible + missing_slots;
     let score_pct = if possible > 0.0 { earned / possible * 100.0 } else { 0.0 };
     let passed = score_pct >= 80.0;
+    ScoredCheckpoint { presented, graded, score_pct, passed }
+}
+
+#[tauri::command(rename_all = "camelCase")]
+pub async fn lessons_submit_checkpoint(
+    state: State<'_, AppState>,
+    set_id: String,
+    lesson_id: String,
+    answers: Vec<SubmittedAnswer>,
+) -> Result<CheckpointResult, String> {
+    let pool = pool_of(&state);
+    let dir = dir_path_of(&pool, &set_id).await?;
+    let lesson = load_lesson(&dir, &lesson_id)?;
+
+    let ScoredCheckpoint { presented, graded, score_pct, passed } = score_checkpoint(&lesson, answers);
+    let by_id: HashMap<&str, &QuizItem> = lesson.checkpoint.items.iter().map(|i| (i.id.as_str(), i)).collect();
 
     // Update per-concept mastery once over the presented answers, advancing the
     // SM-2-lite review ladder only when the checkpoint is passed (LESSONS.md

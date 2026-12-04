@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Lessons checkpoints count each question once.** A checkpoint submission
+  that repeats one correct answer for every slot no longer passes at 100%;
+  each question is graded once, and the score is still out of at least the
+  checkpoint's `presentCount` questions.
+- **Lessons trainer results are announced.** The adaptive trainer's
+  Correct / Not quite verdict now reads out through a `role="status"`
+  region, like checkpoint and exam results (WCAG 4.1.3).
+
 ## [Mac 3.9.0 (47) · iOS 1.1.0 (12)] - 2026-10-23
 
 Export… and one-step AI connect are on both platforms (iOS 1.1.0 and Mac

@@ -1117,6 +1117,56 @@ fn exam_scored_over_selected_set_not_posted_subset() {
     assert!(scored.possible >= exam.items.len() as f64, "possible spans the whole selection");
 }
 
+/// The answer a perfect learner's client posts for an item.
+fn perfect_submitted(item: &schema::QuizItem) -> super::commands::SubmittedAnswer {
+    let mut a = super::commands::SubmittedAnswer { item_id: item.id.clone(), first_try: true, ..Default::default() };
+    match perfect_given(item) {
+        Given::Mc(i) => a.choice_index = Some(i),
+        Given::Numeric(s) => a.numeric = Some(s),
+        Given::Balance(c) => a.coefficients = Some(c),
+        Given::Multistep(steps) => {
+            a.multistep = Some(
+                steps
+                    .into_iter()
+                    .map(|s| {
+                        let mut st = super::commands::SubmittedStep { choice_index: None, numeric: None, coefficients: None };
+                        match s {
+                            MultistepGiven::Mc(i) => st.choice_index = Some(i),
+                            MultistepGiven::Numeric(v) => st.numeric = Some(v),
+                            MultistepGiven::Balance(c) => st.coefficients = Some(c),
+                        }
+                        st
+                    })
+                    .collect(),
+            )
+        }
+    }
+    a
+}
+
+#[test]
+fn checkpoint_counts_each_presented_item_once() {
+    // A client that posts one correct answer, or the same correct answer once
+    // per presented slot, must not pass: each bank item is graded at most once
+    // and the denominator never drops below presentCount.
+    let prepared = bundle::validate_bytes(SEED_BUNDLE).expect("seed validates");
+    let lesson = &prepared.validated.lessons[0];
+    let pc = lesson.checkpoint.present_count as usize;
+    let one = perfect_submitted(&lesson.checkpoint.items[0]);
+
+    let short = super::commands::score_checkpoint(lesson, vec![one.clone()]);
+    assert!(!short.passed, "one correct answer passed at {}%", short.score_pct);
+
+    let repeated = super::commands::score_checkpoint(lesson, vec![one.clone(); pc]);
+    assert!(!repeated.passed, "one correct answer posted {} times passed at {}%", pc, repeated.score_pct);
+    assert_eq!(repeated.graded.len(), 1, "a repeated item is graded once");
+    assert_eq!(repeated.presented.len(), 1, "a repeated item updates mastery once");
+
+    let perfect: Vec<_> = lesson.checkpoint.items.iter().take(pc).map(perfect_submitted).collect();
+    let full = super::commands::score_checkpoint(lesson, perfect);
+    assert!(full.passed && (full.score_pct - 100.0).abs() < 1e-6, "a perfect checkpoint scored {}%", full.score_pct);
+}
+
 // ════════════════════════════════════════════════════════════════════════
 // Seed loader
 // ════════════════════════════════════════════════════════════════════════
