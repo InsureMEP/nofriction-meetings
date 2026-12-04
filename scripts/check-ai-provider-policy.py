@@ -595,8 +595,9 @@ def audit(root):
                 need(not any(p.name.startswith('.env') for p in (root / 'src-tauri').glob(value)), f'Resource glob includes an environment file in {name}')
     project = (root / 'ios/project.yml').read_text()
     need(not re.search(r'path:\s*[\"\']?[^\n]*\.env', project), 'iOS resources must not include an environment file')
-    # The Apple Watch app records and hands audio to the iPhone only: no network AI or speech service in it
-    for path in (root / 'ios/NoFrictionWatch').rglob('*.swift'):
+    # The Apple Watch app records and hands audio to the iPhone only: no network AI or speech service in it,
+    # including ios/Shared, which the watch target compiles too (project.yml NoFrictionWatch sources)
+    for path in sorted((root / 'ios/NoFrictionWatch').rglob('*.swift')) + sorted((root / 'ios/Shared').rglob('*.swift')):
         text = path.read_text()
         need(not re.search(r'\b(?:URLSession|URLRequest|NWConnection|SFSpeechRecognizer|SpeechAnalyzer)\b', text), f'Watch app must not make network or speech requests: {path.relative_to(root)}')
     # 2. The iPhone widget extension (docs/AUTO_RECORDING.md §7.6, §10.4): the
