@@ -112,6 +112,13 @@ pub mod search;
 pub mod sync;
 // Export a recording as a package: Markdown, web page, screens, transcript (docs/EXPORT.md)
 pub mod export_package;
+// Today and Always on: scheduled automatic recording, always-on audio (docs/AUTO_RECORDING.md)
+pub mod autorecord;
+pub mod always_on;
+pub mod meeting_apps;
+pub mod recording_state;
+#[cfg(test)]
+pub(crate) mod test_log;
 
 use parking_lot::RwLock;
 use std::sync::Arc;
@@ -1005,9 +1012,24 @@ pub fn run() {
             lessons::commands::lessons_reset_progress,
             lessons::commands::lessons_set_dir,
             lessons::commands::lessons_get_progress,
+            // Today (docs/AUTO_RECORDING.md §6.3)
+            commands::today::today_get,
+            commands::today::today_refresh,
+            commands::today::today_set_item,
+            commands::today::today_set_enabled,
+            commands::today::today_rules_list,
+            commands::today::today_rule_add,
+            commands::today::today_rule_delete,
+            commands::today::meeting_apps_installed,
         ])
         .on_window_event(|window, event| {
             match event {
+                // The window came to the front: Today plans if it's a new day
+                tauri::WindowEvent::Focused(true) => {
+                    if window.label() == "main" {
+                        autorecord::live::MONITOR.note_front();
+                    }
+                }
                 tauri::WindowEvent::CloseRequested { api, .. } => {
                     #[cfg(target_os = "macos")]
                     {

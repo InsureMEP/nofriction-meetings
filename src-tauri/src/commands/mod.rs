@@ -19,6 +19,10 @@ pub mod capture;
 pub mod local_stt;
 pub mod capture_sources;
 pub mod people;
+// Today: the day's plan, rules, meeting apps (docs/AUTO_RECORDING.md §6.3)
+pub mod today;
+#[cfg(test)]
+mod start_tests;
 pub use vault::*;
 pub use intel::*;
 pub use prompt::*;
@@ -35,6 +39,7 @@ use crate::database::{Frame, Meeting, SearchResult, SyncedTimeline, Transcript};
 use crate::meeting_intel::{CalendarEvent, MeetingState, MeetingStateResolver};
 use crate::settings::AppSettings;
 use crate::transcription::ProviderType;
+use crate::recording_state::StartError;
 use crate::{AppState, InitStatus, InitializationState};
 use base64::Engine;
 use std::sync::Arc;
@@ -478,14 +483,91 @@ pub async fn request_permission(permission_type: String) -> Result<bool, String>
 #[tauri::command(rename_all = "camelCase")]
 pub async fn start_recording(
     app: AppHandle,
-    state: State<'_, AppState>,
     plan: Option<crate::timed_recording::StartPlan>,
 ) -> Result<String, String> {
-    use crate::recording_kind::{self, RecordingKind};
-    let remembered = crate::timed_recording::remembered(&app).await;
-    let limit = crate::timed_recording::resolve_limit(plan.as_ref(), remembered)?;
-    let requested_kind = plan.as_ref().and_then(|p| p.recording_kind.as_deref());
-    let kind = recording_kind::resolve(requested_kind, recording_kind::remembered(&state.settings).await)?;
+    start_recording_core(&app, plan.map(ui_plan)).await.map_err(|e| e.to_string())
+}
+
+/// A start from the window can't claim to be a backend start (Today's
+/// forced automatic stop, its plan item).
+fn ui_plan(mut p: crate::timed_recording::StartPlan) -> crate::timed_recording::StartPlan {
+    if p.started_by.as_deref() != Some("up_next") {
+        p.started_by = None;
+    }
+    p.plan_item_id = None;
+    p
+}
+
+/// One start at a time: the busy check and the start can't interleave.
+static START_LOCK: once_cell::sync::Lazy<tokio::sync::Mutex<()>> =
+    once_cell::sync::Lazy::new(|| tokio::sync::Mutex::new(()));
+
+/// Create the recording's row, then run `body`; if `body` fails the row is
+/// deleted, so a failed start leaves no empty recording (§11).
+pub(crate) async fn with_new_meeting<T, F, Fut>(
+    db: &crate::database::DatabaseManager,
+    meeting_id: &str,
+    title: &str,
+    body: F,
+) -> Result<T, StartError>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<T, StartError>>,
+{
+    db.create_meeting(meeting_id, title)
+        .await
+        .map_err(|e| StartError::Failed(format!("Failed to create the recording: {}", e)))?;
+    match body().await {
+        Ok(v) => Ok(v),
+        Err(e) => {
+            if let Err(d) = db.delete_meeting(meeting_id).await {
+                log::error!("Couldn't remove the recording {} after a failed start: {}", meeting_id, d);
+            }
+            Err(e)
+        }
+    }
+}
+
+/// Every start reaches this (the window, the tray, Up next, Today;
+/// docs/AUTO_RECORDING.md §6.5). One recording at a time: a running one
+/// makes it `Busy`. Always on gives the microphone up first.
+pub async fn start_recording_core(
+    app: &AppHandle,
+    plan: Option<crate::timed_recording::StartPlan>,
+) -> Result<String, StartError> {
+    use crate::recording_kind::{self};
+    use crate::recording_state::{self, Active};
+    let _one = START_LOCK.lock().await;
+    let state = app.try_state::<AppState>().ok_or(StartError::NotReady)?;
+    let state: &AppState = &state;
+    match recording_state::active_for(state) {
+        Active::Recording { .. } => return Err(StartError::Busy),
+        Active::AlwaysOn { .. } => crate::always_on::live::yield_now(app).await,
+        Active::None => {}
+    }
+    let started_by = plan.as_ref().and_then(|p| p.started_by.clone());
+    let plan_item_id = plan.as_ref().and_then(|p| p.plan_item_id.clone());
+    let by_today = started_by.as_deref() == Some("today");
+    if by_today {
+        // A start nobody is watching says why it can't record (§11)
+        #[cfg(target_os = "macos")]
+        if !check_microphone_permission() {
+            return Err(StartError::Mic);
+        }
+        if crate::transcription::local_whisper::resolve_model_path().is_err() {
+            return Err(StartError::Model);
+        }
+    }
+    let remembered = crate::timed_recording::remembered(app).await;
+    // Today recordings have no time limit (they stop when the meeting is over)
+    let limit = if by_today {
+        crate::timed_recording::Limit::NoLimit
+    } else {
+        crate::timed_recording::resolve_limit(plan.as_ref(), remembered).map_err(StartError::Invalid)?
+    };
+    let requested_kind = plan.as_ref().and_then(|p| p.recording_kind.clone());
+    let kind = recording_kind::resolve(requested_kind.as_deref(), recording_kind::remembered(&state.settings).await)
+        .map_err(StartError::Invalid)?;
     let notebook_input = plan
         .as_ref()
         .and_then(|p| p.notebook.as_deref())
@@ -496,12 +578,55 @@ pub async fn start_recording(
     let meeting_id = uuid::Uuid::new_v4().to_string();
     let title = recording_kind::untitled_title(kind, notebook_input.as_deref(), &chrono::Local::now());
 
-    // Create meeting in database
-    state
-        .database
-        .create_meeting(&meeting_id, &title)
+    with_new_meeting(&state.database, &meeting_id, &title, || {
+        start_capture(app, state, &meeting_id, plan.as_ref(), kind, limit, notebook_input, requested_kind.is_some())
+    })
+    .await?;
+
+    if started_by.is_some() || plan_item_id.is_some() {
+        if let Err(e) = crate::autorecord::store::set_meeting_origin(
+            state.database.pool(),
+            &meeting_id,
+            started_by.as_deref(),
+            plan_item_id.as_deref(),
+        )
         .await
-        .map_err(|e| format!("Failed to create the recording: {}", e))?;
+        {
+            log::warn!("Failed to save who started recording {}: {}", meeting_id, e);
+        }
+    }
+    let _ = app.emit(
+        "recording-started",
+        serde_json::json!({ "meetingId": meeting_id, "startedBy": started_by, "planItemId": plan_item_id }),
+    );
+    Ok(meeting_id)
+}
+
+/// The capture session of a new recording whose row exists (the body of
+/// `start_recording_core`).
+#[allow(clippy::too_many_arguments)]
+async fn start_capture(
+    app: &AppHandle,
+    state: &AppState,
+    meeting_id: &str,
+    plan: Option<&crate::timed_recording::StartPlan>,
+    kind: crate::recording_kind::RecordingKind,
+    limit: crate::timed_recording::Limit,
+    notebook_input: Option<String>,
+    kind_requested: bool,
+) -> Result<(), StartError> {
+    use crate::recording_kind::{self, RecordingKind};
+    let meeting_id = meeting_id.to_string();
+    let started_by = plan.and_then(|p| p.started_by.clone());
+    let plan_item_id = plan.and_then(|p| p.plan_item_id.clone());
+    let by_today = started_by.as_deref() == Some("today");
+    let screens = if by_today {
+        plan.and_then(|p| p.screens.as_deref())
+            .and_then(crate::autorecord::Screens::parse)
+            .unwrap_or(crate::autorecord::Screens::None)
+    } else {
+        crate::autorecord::Screens::None
+    };
 
     // Type, timed recording, notebook (user-entered metadata on the row)
     if let Err(e) = state.database.set_meeting_kind(&meeting_id, kind).await {
@@ -515,11 +640,11 @@ pub async fn start_recording(
             log::warn!("Failed to save the notebook: {}", e);
         }
     }
-    if plan.as_ref().map(|p| p.remember).unwrap_or(false) {
-        if requested_kind.is_some() {
+    if plan.map(|p| p.remember).unwrap_or(false) {
+        if kind_requested {
             recording_kind::remember(&state.settings, kind).await;
         }
-        crate::timed_recording::remember(&app, limit).await;
+        crate::timed_recording::remember(app, limit).await;
     }
     // First Class-type recording ever: a one-time reminder about school policy
     if kind == RecordingKind::Class && recording_kind::take_class_notice(&state.settings).await {
@@ -529,6 +654,7 @@ pub async fn start_recording(
     // ═══════════════════════════════════════════════════════════════════════════
     // Calendar Integration: Check for matching calendar event
     // ═══════════════════════════════════════════════════════════════════════════
+    let today_event_id = if by_today { plan.and_then(|p| p.event_id.clone()) } else { None };
     let calendar_event = {
         let client = state.calendar_client.read();
 
@@ -540,7 +666,12 @@ pub async fn start_recording(
             }
         }
 
-        client.get_current_event()
+        match (by_today, today_event_id.as_deref()) {
+            // Today: the item's own event, never another one on now
+            (true, Some(id)) => client.current_events().into_iter().find(|e| e.event_id == id),
+            (true, None) => None,
+            _ => client.get_current_event(),
+        }
     }; // Guard dropped here before any .await
 
     // Meeting-end detection uses the event's scheduled end
@@ -614,12 +745,12 @@ pub async fn start_recording(
     let frames_dir = app
         .path()
         .app_data_dir()
-        .map_err(|e| format!("Failed to get app data dir: {}", e))?
+        .map_err(|e| StartError::Failed(format!("Failed to get app data dir: {}", e)))?
         .join("frames")
         .join(&meeting_id);
 
     std::fs::create_dir_all(&frames_dir)
-        .map_err(|e| format!("Failed to create frames directory: {}", e))?;
+        .map_err(|e| StartError::Failed(format!("Failed to create frames directory: {}", e)))?;
 
     // ═══════════════════════════════════════════════════════════════════════════
     // Phase 1: Initialize Stateful Screen Ingest
@@ -658,7 +789,7 @@ pub async fn start_recording(
         tm.set_context(
             app.clone(),
             state.database.clone(),
-            meeting_id.clone(),
+            crate::transcription::MeetingResolver::Fixed(meeting_id.clone()),
             state.live_intel_agent.clone(),
         );
         tm.start();
@@ -877,16 +1008,46 @@ pub async fn start_recording(
         engine.set_audio_callback(audio_callback);
         engine.set_frame_callback(frame_callback);
         engine.set_frame_interval(frame_interval);
-        engine.set_sources(capture_mic, capture_system, capture_screen);
+        if by_today {
+            // Audio always: the microphone and the computer's audio. Screens
+            // as the item says, for this recording only (§6.6)
+            use crate::autorecord::Screens;
+            use crate::capture_engine::RecordingTargets;
+            engine.set_sources(true, true, screens != Screens::None);
+            engine.set_recording_override(match screens {
+                Screens::Whole => Some(RecordingTargets::WholeScreen),
+                Screens::Window => Some(RecordingTargets::Nothing),
+                _ => None,
+            });
+        } else {
+            engine.set_sources(capture_mic, capture_system, capture_screen);
+            engine.set_recording_override(None);
+        }
     }
 
     // Clone app handle before engine.start() consumes it
     let app_for_segment = app.clone();
     let app_for_end_monitor = app.clone();
 
-    {
+    let started = {
         let engine = state.capture_engine.read();
-        engine.start(app)?;
+        engine.start(app.clone())
+    };
+    if let Err(e) = started {
+        abandon_capture_session(state);
+        let _ = std::fs::remove_dir(&frames_dir);
+        return Err(StartError::Failed(e));
+    }
+    crate::recording_state::set(crate::recording_state::Active::Recording {
+        meeting_id: meeting_id.clone(),
+        started_by: started_by.clone(),
+        plan_item_id: plan_item_id.clone(),
+    });
+    // What the window does after a start (useRecording), done here for a
+    // start nobody is watching
+    #[cfg(not(feature = "mas"))]
+    if by_today {
+        state.accessibility_capture.set_meeting_id(Some(meeting_id.clone()));
     }
 
     log::info!(
@@ -909,7 +1070,21 @@ pub async fn start_recording(
 
     // Watch for the meeting ending (call app releases the mic, window closes,
     // calendar end, sustained silence) — see meeting_end.rs
-    crate::meeting_end::start_monitor(app_for_end_monitor, meeting_id.clone(), calendar_window);
+    // Today recordings: whatever "Stop when it's over" says (§5.3)
+    crate::meeting_end::start_monitor(app_for_end_monitor.clone(), meeting_id.clone(), calendar_window, by_today);
+
+    // Meeting window: find it and capture only it (§6.6)
+    if by_today && screens == crate::autorecord::Screens::Window {
+        let link = match plan_item_id.as_deref() {
+            Some(id) => crate::autorecord::store::load_item(state.database.pool(), id)
+                .await
+                .ok()
+                .flatten()
+                .and_then(|i| i.meeting_url),
+            None => None,
+        };
+        crate::meeting_apps::live::start(app_for_end_monitor, meeting_id.clone(), link);
+    }
 
     // ═══════════════════════════════════════════════════════════════════════════
     // Recording Segmentation: emit event at 75 minutes to prompt user
@@ -948,7 +1123,17 @@ pub async fn start_recording(
     #[cfg(not(feature = "mas"))]
     let _ = state.power_manager.prevent_sleep("Recording").map_err(|e| log::warn!("Failed to prevent sleep: {}", e));
 
-    Ok(meeting_id)
+    Ok(())
+}
+
+/// Undo what a start set up before the capture engine refused to start.
+fn abandon_capture_session(state: &AppState) {
+    state.transcription_manager.stop();
+    let _ = state.state_builder.read().end_meeting();
+    let _ = state.episode_builder.read().finalize_all();
+    let _ = state.timeline_builder.end_meeting(chrono::Utc::now());
+    let _ = state.metrics_collector.end_meeting();
+    state.capture_engine.read().set_recording_override(None);
 }
 
 /// Stop recording
@@ -1000,6 +1185,9 @@ pub async fn stop_recording_core(state: &AppState) -> Result<(), String> {
         let engine = state.capture_engine.read();
         engine.stop()?;
     }
+    // Nothing records now; remember what did (a Today item is recorded below)
+    let was_active = crate::recording_state::take();
+    crate::meeting_apps::live::stop();
     #[cfg(not(feature = "mas"))]
     state.power_manager.release_assertion();
 
@@ -1151,24 +1339,84 @@ pub async fn stop_recording_core(state: &AppState) -> Result<(), String> {
 
         log::info!("🎬 Recording stopped successfully (Phase 1-3 finalized)");
 
-        // Close the meeting row (ended_at + duration). Previously never
-        // called, so every meeting stayed "open" and auto-report saw 0s.
-        if let Some(mid) = stopped_meeting_id.as_deref() {
-            if let Err(e) = state.database.end_meeting(mid).await {
-                log::warn!("Failed to mark meeting {} ended: {}", mid, e);
-            }
-            // Drop junk the transcriber produced after the meeting ended.
-            // Delayed so the transcriber's final flush lands first.
-            if let Some(end_at) = trim_after {
-                let db = state.database.clone();
-                let mid = mid.to_string();
-                tokio::spawn(async move {
-                    tokio::time::sleep(std::time::Duration::from_secs(10)).await;
-                    crate::meeting_end::trim_junk_after(&db, &mid, end_at).await;
-                });
-            }
+        // The recording's own finishing work: its end, notes, export
+        let finished_id = stopped_meeting_id
+            .clone()
+            .or_else(|| state.timeline_builder.get_events().first().map(|e| e.meeting_id.clone()))
+            .filter(|m| !m.is_empty());
+        if let Some(mid) = finished_id.as_deref() {
+            finish_meeting(state, mid, chrono::Utc::now(), trim_after).await;
         }
+    }
 
+    // A Today item that was recording is recorded: never again today
+    if let crate::recording_state::Active::Recording { plan_item_id: Some(item), .. } = &was_active {
+        let to = crate::autorecord::ItemState::Recorded;
+        match crate::autorecord::store::move_state(state.database.pool(), item, to, None, chrono::Utc::now()).await {
+            Ok(true) => log::info!("Today: item {} recorded", item),
+            Ok(false) => {}
+            Err(e) => log::error!("Today: couldn't mark item {} recorded: {}", item, e),
+        }
+        if let Some(app) = crate::notifications::app() {
+            let _ = app.emit(crate::autorecord::CHANGED_EVENT, ());
+        }
+    }
+    // Always on listens again if it gave the microphone up
+    crate::always_on::live::resume_after_recording().await;
+
+    Ok(())
+}
+
+/// Finished recordings this run, so a recording is finished once even if
+/// two stops race (the window's Stop and the backend fallback).
+static FINISHED: once_cell::sync::Lazy<parking_lot::Mutex<std::collections::VecDeque<String>>> =
+    once_cell::sync::Lazy::new(|| parking_lot::Mutex::new(std::collections::VecDeque::new()));
+
+/// True the first time `meeting_id` is finished.
+pub(crate) fn finish_once(meeting_id: &str) -> bool {
+    let mut done = FINISHED.lock();
+    if done.iter().any(|m| m == meeting_id) {
+        return false;
+    }
+    done.push_back(meeting_id.to_string());
+    while done.len() > 64 {
+        done.pop_front();
+    }
+    true
+}
+
+/// The per-recording work when a recording or an Always on conversation
+/// ends (docs/AUTO_RECORDING.md §6.5): the row's end and length, the junk
+/// trim after a detected end, the Obsidian auto-export and automatic notes.
+/// The capture-session builders stay in `stop_recording_core`. This is the
+/// only caller of `end_meeting`, and it runs once per recording.
+pub async fn finish_meeting(
+    state: &AppState,
+    meeting_id: &str,
+    ended_at: chrono::DateTime<chrono::Utc>,
+    trim_after: Option<chrono::DateTime<chrono::Utc>>,
+) {
+    if !finish_once(meeting_id) {
+        log::warn!("Recording {} was already finished", meeting_id);
+        return;
+    }
+    // Close the meeting row (ended_at + duration). Previously never
+    // called, so every meeting stayed "open" and auto-report saw 0s.
+    if let Err(e) = state.database.end_meeting_at(meeting_id, ended_at).await {
+        log::warn!("Failed to mark meeting {} ended: {}", meeting_id, e);
+    }
+    // Drop junk the transcriber produced after the meeting ended.
+    // Delayed so the transcriber's final flush lands first.
+    if let Some(end_at) = trim_after {
+        let db = state.database.clone();
+        let mid = meeting_id.to_string();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+            crate::meeting_end::trim_junk_after(&db, &mid, end_at).await;
+        });
+    }
+
+    {
         // v3.0.0: Obsidian Auto-Export (noFriction Pro; skipped without it)
         if let Ok(settings) = state.settings.get_all().await {
             let wants = settings.obsidian_auto_export && settings.obsidian_vault_path.is_some();
@@ -1181,14 +1429,8 @@ pub async fn stop_recording_core(state: &AppState) -> Result<(), String> {
                     }
                 };
             if allowed {
-                // Determine the meeting ID that just ended
-                let meeting_id = {
-                    let timeline = state.timeline_builder.get_events();
-                    timeline
-                        .first()
-                        .map(|e| e.meeting_id.clone())
-                        .unwrap_or_default()
-                };
+                // The meeting that just ended
+                let meeting_id = meeting_id.to_string();
 
                 if !meeting_id.is_empty() {
                     log::info!(
@@ -1216,28 +1458,13 @@ pub async fn stop_recording_core(state: &AppState) -> Result<(), String> {
         }
     }
 
-    // v3.1.0: Auto-generate AI meeting report for recordings > 6 minutes
-    {
-        let meeting_id = stopped_meeting_id.clone().unwrap_or_else(|| {
-            let timeline = state.timeline_builder.get_events();
-            timeline
-                .first()
-                .map(|e| e.meeting_id.clone())
-                .unwrap_or_default()
-        });
-
-        // Automatic notes (Settings → AI → Make notes automatically): the
-        // whole recording, built on the marks and typed notes
-        // (meeting_notes.rs). Says "Notes are ready" when the window isn't
-        // in front.
-        if !meeting_id.is_empty() {
-            if let Some(app) = crate::notifications::app() {
-                crate::meeting_notes::run::after_stop(app, meeting_id.clone());
-            }
-        }
+    // Automatic notes (Settings → AI → Make notes automatically): the
+    // whole recording, built on the marks and typed notes
+    // (meeting_notes.rs). Says "Notes are ready" when the window isn't
+    // in front.
+    if let Some(app) = crate::notifications::app() {
+        crate::meeting_notes::run::after_stop(app, meeting_id.to_string());
     }
-
-    Ok(())
 }
 
 /// Get recording status
@@ -3076,7 +3303,7 @@ pub async fn start_realtime_transcription(
     tm.set_context(
         app,
         state.database.clone(),
-        meeting_id.clone(),
+        crate::transcription::MeetingResolver::Fixed(meeting_id.clone()),
         state.live_intel_agent.clone(),
     );
 

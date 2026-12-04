@@ -60,6 +60,31 @@ impl CaptureTarget {
     }
 }
 
+/// What one recording captures instead of the picker's saved targets
+/// (a Today recording's Screens, docs/AUTO_RECORDING.md §6.6). Never saved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecordingTargets {
+    /// Nothing yet (the meeting's window hasn't been found)
+    Nothing,
+    /// The displays chosen in the capture picker (none chosen: the main display)
+    WholeScreen,
+    These(Vec<CaptureTarget>),
+}
+
+/// The targets one capture tick takes: the recording's override when set,
+/// else the saved targets. Some(empty) = the main display; None = nothing.
+pub fn tick_targets(over: Option<&RecordingTargets>, saved: &[CaptureTarget]) -> Option<Vec<CaptureTarget>> {
+    match over {
+        None => Some(saved.to_vec()),
+        Some(RecordingTargets::Nothing) => None,
+        Some(RecordingTargets::WholeScreen) => {
+            Some(saved.iter().filter(|t| matches!(t, CaptureTarget::Display { .. })).cloned().collect())
+        }
+        Some(RecordingTargets::These(t)) if t.is_empty() => None,
+        Some(RecordingTargets::These(t)) => Some(t.clone()),
+    }
+}
+
 /// A capturable display or window, as listed for the source picker.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CaptureSource {
@@ -196,6 +221,8 @@ pub struct CaptureEngine {
     /// User-chosen displays/windows; empty = the selected (or primary) display.
     /// Read every tick, so changes apply mid-recording.
     capture_targets: Arc<RwLock<Vec<CaptureTarget>>>,
+    /// This recording's targets instead of `capture_targets` (never saved)
+    recording_override: Arc<RwLock<Option<RecordingTargets>>>,
     /// Per-recording source toggles (from settings)
     mic_enabled: Arc<AtomicBool>,
     system_audio_enabled: Arc<AtomicBool>,
@@ -219,6 +246,7 @@ impl CaptureEngine {
             capture_mode: Arc::new(RwLock::new(CaptureMode::Paused)),
             audio_enabled: Arc::new(AtomicBool::new(true)),
             capture_targets: Arc::new(RwLock::new(Vec::new())),
+            recording_override: Arc::new(RwLock::new(None)),
             mic_enabled: Arc::new(AtomicBool::new(true)),
             system_audio_enabled: Arc::new(AtomicBool::new(true)),
             screen_enabled: Arc::new(AtomicBool::new(true)),
@@ -241,6 +269,12 @@ impl CaptureEngine {
 
     pub fn capture_targets(&self) -> Vec<CaptureTarget> {
         self.capture_targets.read().clone()
+    }
+
+    /// What this recording captures instead of the saved targets (None:
+    /// the saved ones). Read every tick; cleared when the recording stops.
+    pub fn set_recording_override(&self, over: Option<RecordingTargets>) {
+        *self.recording_override.write() = over;
     }
 
     pub fn is_recording(&self) -> bool {
@@ -377,6 +411,7 @@ impl CaptureEngine {
         let frame_callback = self.frame_callback.clone();
         let monitor_id = self.selected_monitor_id.read().clone();
         let targets = self.capture_targets.clone();
+        let over = self.recording_override.clone();
         let interval_ms = *self.frame_interval_ms.read();
 
         log::info!(
@@ -390,6 +425,7 @@ impl CaptureEngine {
                 frame_callback,
                 monitor_id,
                 targets,
+                over,
                 interval_ms,
             )
             .await;
@@ -449,6 +485,7 @@ impl CaptureEngine {
             let frame_callback = self.frame_callback.clone();
             let monitor_id = self.selected_monitor_id.read().clone();
             let targets = self.capture_targets.clone();
+            let over = self.recording_override.clone();
             let interval_ms = *self.frame_interval_ms.read();
 
             log::info!(
@@ -466,6 +503,7 @@ impl CaptureEngine {
                     frame_callback,
                     monitor_id,
                     targets,
+                    over,
                     interval_ms,
                 )
                 .await;
@@ -491,7 +529,7 @@ impl CaptureEngine {
         MIC_RUNNING.store(false, Ordering::SeqCst);
         SYSTEM_AUDIO_RUNNING.store(false, Ordering::SeqCst);
         SCREEN_RUNNING.store(false, Ordering::SeqCst);
-
+        *self.recording_override.write() = None;
         log::info!("Capture engine stopped");
         Ok(())
     }
@@ -766,6 +804,7 @@ impl CaptureEngine {
         frame_callback: Arc<RwLock<Option<FrameCallback>>>,
         monitor_id: Option<u32>,
         targets: Arc<RwLock<Vec<CaptureTarget>>>,
+        over: Arc<RwLock<Option<RecordingTargets>>>,
         interval_ms: u32,
     ) {
         let capture_interval = std::time::Duration::from_millis(interval_ms as u64);
@@ -777,7 +816,11 @@ impl CaptureEngine {
                 tokio::time::sleep(capture_interval).await;
                 continue;
             }
-            let mut current = targets.read().clone();
+            let Some(mut current) = tick_targets(over.read().as_ref(), &targets.read()) else {
+                // A Meeting-window recording before its window is found
+                tokio::time::sleep(capture_interval).await;
+                continue;
+            };
             if current.is_empty() {
                 match Self::default_display(monitor_id) {
                     Some(id) => current.push(CaptureTarget::Display { id }),

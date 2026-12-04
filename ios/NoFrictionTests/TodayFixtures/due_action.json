@@ -1,0 +1,714 @@
+[
+  {
+    "active": {
+      "kind": "none"
+    },
+    "device": "mac",
+    "expected": [],
+    "items": [
+      {
+        "day": "2026-12-03",
+        "end_at": "2026-12-03T18:00:00Z",
+        "event_id": "EV-a",
+        "event_key": "x:EXT-a@2026-12-03T17:00Z",
+        "id": "a",
+        "meeting_id": null,
+        "meeting_url": null,
+        "modified_at": "2026-12-03T08:00:00Z",
+        "notebook": null,
+        "reason": null,
+        "record": true,
+        "record_on": "mac",
+        "recording_kind": "meeting",
+        "screens": "none",
+        "start_at": "2026-12-03T17:00:00Z",
+        "state": "planned",
+        "sync_id": "s-a",
+        "title": "Meeting a",
+        "user_set": false,
+        "why": "none"
+      }
+    ],
+    "last_tick": "2026-12-03T16:58:55Z",
+    "name": "61 s before: not yet",
+    "now": "2026-12-03T16:58:59Z"
+  },
+  {
+    "active": {
+      "kind": "none"
+    },
+    "device": "mac",
+    "expected": [
+      {
+        "action": "start",
+        "item_id": "a"
+      }
+    ],
+    "items": [
+      {
+        "day": "2026-12-03",
+        "end_at": "2026-12-03T18:00:00Z",
+        "event_id": "EV-a",
+        "event_key": "x:EXT-a@2026-12-03T17:00Z",
+        "id": "a",
+        "meeting_id": null,
+        "meeting_url": null,
+        "modified_at": "2026-12-03T08:00:00Z",
+        "notebook": null,
+        "reason": null,
+        "record": true,
+        "record_on": "mac",
+        "recording_kind": "meeting",
+        "screens": "none",
+        "start_at": "2026-12-03T17:00:00Z",
+        "state": "planned",
+        "sync_id": "s-a",
+        "title": "Meeting a",
+        "user_set": false,
+        "why": "none"
+      }
+    ],
+    "last_tick": "2026-12-03T16:58:55Z",
+    "name": "1 minute early",
+    "now": "2026-12-03T16:59:00Z"
+  },
+  {
+    "active": {
+      "kind": "none"
+    },
+    "device": "mac",
+    "expected": [
+      {
+        "action": "start",
+        "item_id": "a"
+      }
+    ],
+    "items": [
+      {
+        "day": "2026-12-03",
+        "end_at": "2026-12-03T18:00:00Z",
+        "event_id": "EV-a",
+        "event_key": "x:EXT-a@2026-12-03T17:00Z",
+        "id": "a",
+        "meeting_id": null,
+        "meeting_url": null,
+        "modified_at": "2026-12-03T08:00:00Z",
+        "notebook": null,
+        "reason": null,
+        "record": true,
+        "record_on": "mac",
+        "recording_kind": "meeting",
+        "screens": "none",
+        "start_at": "2026-12-03T17:00:00Z",
+        "state": "planned",
+        "sync_id": "s-a",
+        "title": "Meeting a",
+        "user_set": false,
+        "why": "none"
+      }
+    ],
+    "last_tick": "2026-12-03T17:53:55Z",
+    "name": "learned late, 6 min left",
+    "now": "2026-12-03T17:54:00Z"
+  },
+  {
+    "active": {
+      "kind": "none"
+    },
+    "device": "mac",
+    "expected": [
+      {
+        "action": "miss",
+        "item_id": "a",
+        "reason": "start_failed",
+        "with_item_id": null
+      }
+    ],
+    "items": [
+      {
+        "day": "2026-12-03",
+        "end_at": "2026-12-03T18:00:00Z",
+        "event_id": "EV-a",
+        "event_key": "x:EXT-a@2026-12-03T17:00Z",
+        "id": "a",
+        "meeting_id": null,
+        "meeting_url": null,
+        "modified_at": "2026-12-03T08:00:00Z",
+        "notebook": null,
+        "reason": null,
+        "record": true,
+        "record_on": "mac",
+        "recording_kind": "meeting",
+        "screens": "none",
+        "start_at": "2026-12-03T17:00:00Z",
+        "state": "planned",
+        "sync_id": "s-a",
+        "title": "Meeting a",
+        "user_set": false,
+        "why": "none"
+      }
+    ],
+    "last_tick": "2026-12-03T17:54:55Z",
+    "name": "learned late, 5 min left",
+    "now": "2026-12-03T17:55:00Z"
+  },
+  {
+    "active": {
+      "kind": "none"
+    },
+    "device": "mac",
+    "expected": [
+      {
+        "action": "miss",
+        "item_id": "a",
+        "reason": "asleep",
+        "with_item_id": null
+      }
+    ],
+    "items": [
+      {
+        "day": "2026-12-03",
+        "end_at": "2026-12-03T18:00:00Z",
+        "event_id": "EV-a",
+        "event_key": "x:EXT-a@2026-12-03T17:00Z",
+        "id": "a",
+        "meeting_id": null,
+        "meeting_url": null,
+        "modified_at": "2026-12-03T08:00:00Z",
+        "notebook": null,
+        "reason": null,
+        "record": true,
+        "record_on": "mac",
+        "recording_kind": "meeting",
+        "screens": "none",
+        "start_at": "2026-12-03T17:00:00Z",
+        "state": "planned",
+        "sync_id": "s-a",
+        "title": "Meeting a",
+        "user_set": false,
+        "why": "none"
+      }
+    ],
+    "last_tick": "2026-12-03T16:00:00Z",
+    "name": "missed asleep",
+    "now": "2026-12-03T19:00:00Z"
+  },
+  {
+    "active": {
+      "kind": "none"
+    },
+    "device": "mac",
+    "expected": [
+      {
+        "action": "miss",
+        "item_id": "a",
+        "reason": "asleep",
+        "with_item_id": null
+      }
+    ],
+    "items": [
+      {
+        "day": "2026-12-03",
+        "end_at": "2026-12-03T18:00:00Z",
+        "event_id": "EV-a",
+        "event_key": "x:EXT-a@2026-12-03T17:00Z",
+        "id": "a",
+        "meeting_id": null,
+        "meeting_url": null,
+        "modified_at": "2026-12-03T08:00:00Z",
+        "notebook": null,
+        "reason": null,
+        "record": true,
+        "record_on": "mac",
+        "recording_kind": "meeting",
+        "screens": "none",
+        "start_at": "2026-12-03T17:00:00Z",
+        "state": "planned",
+        "sync_id": "s-a",
+        "title": "Meeting a",
+        "user_set": false,
+        "why": "none"
+      }
+    ],
+    "last_tick": null,
+    "name": "launched after it",
+    "now": "2026-12-03T19:00:00Z"
+  },
+  {
+    "active": {
+      "end_at": "2026-12-03T18:00:00Z",
+      "event_key": "x:EXT-a@2026-12-03T17:00Z",
+      "item_id": "a",
+      "kind": "today",
+      "meeting_id": "m-a"
+    },
+    "device": "mac",
+    "expected": [
+      {
+        "action": "switch",
+        "from_meeting_id": "m-a",
+        "to_item_id": "b"
+      }
+    ],
+    "items": [
+      {
+        "day": "2026-12-03",
+        "end_at": "2026-12-03T18:00:00Z",
+        "event_id": "EV-a",
+        "event_key": "x:EXT-a@2026-12-03T17:00Z",
+        "id": "a",
+        "meeting_id": null,
+        "meeting_url": null,
+        "modified_at": "2026-12-03T08:00:00Z",
+        "notebook": null,
+        "reason": null,
+        "record": true,
+        "record_on": "mac",
+        "recording_kind": "meeting",
+        "screens": "none",
+        "start_at": "2026-12-03T17:00:00Z",
+        "state": "recording",
+        "sync_id": "s-a",
+        "title": "Meeting a",
+        "user_set": false,
+        "why": "none"
+      },
+      {
+        "day": "2026-12-03",
+        "end_at": "2026-12-03T19:00:00Z",
+        "event_id": "EV-b",
+        "event_key": "x:EXT-b@2026-12-03T18:00Z",
+        "id": "b",
+        "meeting_id": null,
+        "meeting_url": null,
+        "modified_at": "2026-12-03T08:00:00Z",
+        "notebook": null,
+        "reason": null,
+        "record": true,
+        "record_on": "mac",
+        "recording_kind": "meeting",
+        "screens": "none",
+        "start_at": "2026-12-03T18:00:00Z",
+        "state": "planned",
+        "sync_id": "s-b",
+        "title": "Meeting b",
+        "user_set": false,
+        "why": "none"
+      }
+    ],
+    "last_tick": "2026-12-03T17:58:55Z",
+    "name": "back to back",
+    "now": "2026-12-03T17:59:00Z"
+  },
+  {
+    "active": {
+      "end_at": "2026-12-03T18:00:00Z",
+      "event_key": "x:EXT-a@2026-12-03T17:00Z",
+      "item_id": "a",
+      "kind": "today",
+      "meeting_id": "m-a"
+    },
+    "device": "mac",
+    "expected": [
+      {
+        "action": "miss",
+        "item_id": "o",
+        "reason": "overlap",
+        "with_item_id": "a"
+      }
+    ],
+    "items": [
+      {
+        "day": "2026-12-03",
+        "end_at": "2026-12-03T18:00:00Z",
+        "event_id": "EV-a",
+        "event_key": "x:EXT-a@2026-12-03T17:00Z",
+        "id": "a",
+        "meeting_id": null,
+        "meeting_url": null,
+        "modified_at": "2026-12-03T08:00:00Z",
+        "notebook": null,
+        "reason": null,
+        "record": true,
+        "record_on": "mac",
+        "recording_kind": "meeting",
+        "screens": "none",
+        "start_at": "2026-12-03T17:00:00Z",
+        "state": "recording",
+        "sync_id": "s-a",
+        "title": "Meeting a",
+        "user_set": false,
+        "why": "none"
+      },
+      {
+        "day": "2026-12-03",
+        "end_at": "2026-12-03T18:30:00Z",
+        "event_id": "EV-o",
+        "event_key": "x:EXT-o@2026-12-03T17:30Z",
+        "id": "o",
+        "meeting_id": null,
+        "meeting_url": null,
+        "modified_at": "2026-12-03T08:00:00Z",
+        "notebook": null,
+        "reason": null,
+        "record": true,
+        "record_on": "mac",
+        "recording_kind": "meeting",
+        "screens": "none",
+        "start_at": "2026-12-03T17:30:00Z",
+        "state": "planned",
+        "sync_id": "s-o",
+        "title": "Meeting o",
+        "user_set": false,
+        "why": "none"
+      }
+    ],
+    "last_tick": "2026-12-03T17:28:55Z",
+    "name": "double-booked",
+    "now": "2026-12-03T17:29:00Z"
+  },
+  {
+    "active": {
+      "kind": "none"
+    },
+    "device": "mac",
+    "expected": [
+      {
+        "action": "start",
+        "item_id": "a"
+      },
+      {
+        "action": "miss",
+        "item_id": "s",
+        "reason": "overlap",
+        "with_item_id": "a"
+      }
+    ],
+    "items": [
+      {
+        "day": "2026-12-03",
+        "end_at": "2026-12-03T18:00:00Z",
+        "event_id": "EV-a",
+        "event_key": "x:EXT-a@2026-12-03T17:00Z",
+        "id": "a",
+        "meeting_id": null,
+        "meeting_url": null,
+        "modified_at": "2026-12-03T08:00:00Z",
+        "notebook": null,
+        "reason": null,
+        "record": true,
+        "record_on": "mac",
+        "recording_kind": "meeting",
+        "screens": "none",
+        "start_at": "2026-12-03T17:00:00Z",
+        "state": "planned",
+        "sync_id": "s-a",
+        "title": "Meeting a",
+        "user_set": false,
+        "why": "none"
+      },
+      {
+        "day": "2026-12-03",
+        "end_at": "2026-12-03T17:45:00Z",
+        "event_id": "EV-s",
+        "event_key": "x:EXT-s@2026-12-03T17:00Z",
+        "id": "s",
+        "meeting_id": null,
+        "meeting_url": null,
+        "modified_at": "2026-12-03T08:00:00Z",
+        "notebook": null,
+        "reason": null,
+        "record": true,
+        "record_on": "mac",
+        "recording_kind": "meeting",
+        "screens": "none",
+        "start_at": "2026-12-03T17:00:00Z",
+        "state": "planned",
+        "sync_id": "s-s",
+        "title": "Meeting s",
+        "user_set": false,
+        "why": "none"
+      }
+    ],
+    "last_tick": "2026-12-03T16:58:55Z",
+    "name": "two at once",
+    "now": "2026-12-03T16:59:00Z"
+  },
+  {
+    "active": {
+      "kind": "owner"
+    },
+    "device": "mac",
+    "expected": [
+      {
+        "action": "miss",
+        "item_id": "a",
+        "reason": "busy_user",
+        "with_item_id": null
+      }
+    ],
+    "items": [
+      {
+        "day": "2026-12-03",
+        "end_at": "2026-12-03T18:00:00Z",
+        "event_id": "EV-a",
+        "event_key": "x:EXT-a@2026-12-03T17:00Z",
+        "id": "a",
+        "meeting_id": null,
+        "meeting_url": null,
+        "modified_at": "2026-12-03T08:00:00Z",
+        "notebook": null,
+        "reason": null,
+        "record": true,
+        "record_on": "mac",
+        "recording_kind": "meeting",
+        "screens": "none",
+        "start_at": "2026-12-03T17:00:00Z",
+        "state": "planned",
+        "sync_id": "s-a",
+        "title": "Meeting a",
+        "user_set": false,
+        "why": "none"
+      }
+    ],
+    "last_tick": "2026-12-03T16:58:55Z",
+    "name": "the owner is recording",
+    "now": "2026-12-03T16:59:00Z"
+  },
+  {
+    "active": {
+      "kind": "always_on"
+    },
+    "device": "mac",
+    "expected": [
+      {
+        "action": "start",
+        "item_id": "a"
+      }
+    ],
+    "items": [
+      {
+        "day": "2026-12-03",
+        "end_at": "2026-12-03T18:00:00Z",
+        "event_id": "EV-a",
+        "event_key": "x:EXT-a@2026-12-03T17:00Z",
+        "id": "a",
+        "meeting_id": null,
+        "meeting_url": null,
+        "modified_at": "2026-12-03T08:00:00Z",
+        "notebook": null,
+        "reason": null,
+        "record": true,
+        "record_on": "mac",
+        "recording_kind": "meeting",
+        "screens": "none",
+        "start_at": "2026-12-03T17:00:00Z",
+        "state": "planned",
+        "sync_id": "s-a",
+        "title": "Meeting a",
+        "user_set": false,
+        "why": "none"
+      }
+    ],
+    "last_tick": "2026-12-03T16:58:55Z",
+    "name": "Always on yields",
+    "now": "2026-12-03T16:59:00Z"
+  },
+  {
+    "active": {
+      "end_at": "2026-12-03T18:00:00Z",
+      "event_key": "x:EXT-a@2026-12-03T17:00Z",
+      "item_id": "a",
+      "kind": "today",
+      "meeting_id": "m-a"
+    },
+    "device": "mac",
+    "expected": [
+      {
+        "action": "hard_stop",
+        "meeting_id": "m-a"
+      }
+    ],
+    "items": [
+      {
+        "day": "2026-12-03",
+        "end_at": "2026-12-03T18:00:00Z",
+        "event_id": "EV-a",
+        "event_key": "x:EXT-a@2026-12-03T17:00Z",
+        "id": "a",
+        "meeting_id": null,
+        "meeting_url": null,
+        "modified_at": "2026-12-03T08:00:00Z",
+        "notebook": null,
+        "reason": null,
+        "record": true,
+        "record_on": "mac",
+        "recording_kind": "meeting",
+        "screens": "none",
+        "start_at": "2026-12-03T17:00:00Z",
+        "state": "recording",
+        "sync_id": "s-a",
+        "title": "Meeting a",
+        "user_set": false,
+        "why": "none"
+      }
+    ],
+    "last_tick": "2026-12-03T18:29:55Z",
+    "name": "hard stop at end + 30",
+    "now": "2026-12-03T18:30:00Z"
+  },
+  {
+    "active": {
+      "end_at": "2026-12-03T18:00:00Z",
+      "event_key": "x:EXT-a@2026-12-03T17:00Z",
+      "item_id": "a",
+      "kind": "today",
+      "meeting_id": "m-a"
+    },
+    "device": "mac",
+    "expected": [],
+    "items": [
+      {
+        "day": "2026-12-03",
+        "end_at": "2026-12-03T18:00:00Z",
+        "event_id": "EV-a",
+        "event_key": "x:EXT-a@2026-12-03T17:00Z",
+        "id": "a",
+        "meeting_id": null,
+        "meeting_url": null,
+        "modified_at": "2026-12-03T08:00:00Z",
+        "notebook": null,
+        "reason": null,
+        "record": true,
+        "record_on": "mac",
+        "recording_kind": "meeting",
+        "screens": "none",
+        "start_at": "2026-12-03T17:00:00Z",
+        "state": "recording",
+        "sync_id": "s-a",
+        "title": "Meeting a",
+        "user_set": false,
+        "why": "none"
+      }
+    ],
+    "last_tick": "2026-12-03T18:29:55Z",
+    "name": "not yet end + 30",
+    "now": "2026-12-03T18:29:59Z"
+  },
+  {
+    "active": {
+      "kind": "none"
+    },
+    "device": "mac",
+    "expected": [],
+    "items": [
+      {
+        "day": "2026-12-03",
+        "end_at": "2026-12-03T18:00:00Z",
+        "event_id": "EV-off",
+        "event_key": "x:EXT-off@2026-12-03T17:00Z",
+        "id": "off",
+        "meeting_id": null,
+        "meeting_url": null,
+        "modified_at": "2026-12-03T08:00:00Z",
+        "notebook": null,
+        "reason": null,
+        "record": false,
+        "record_on": "mac",
+        "recording_kind": "meeting",
+        "screens": "none",
+        "start_at": "2026-12-03T17:00:00Z",
+        "state": "planned",
+        "sync_id": "s-off",
+        "title": "Meeting off",
+        "user_set": false,
+        "why": "none"
+      },
+      {
+        "day": "2026-12-03",
+        "end_at": "2026-12-03T18:00:00Z",
+        "event_id": "EV-ip",
+        "event_key": "x:EXT-ip@2026-12-03T17:00Z",
+        "id": "ip",
+        "meeting_id": null,
+        "meeting_url": null,
+        "modified_at": "2026-12-03T08:00:00Z",
+        "notebook": null,
+        "reason": null,
+        "record": true,
+        "record_on": "iphone",
+        "recording_kind": "meeting",
+        "screens": "none",
+        "start_at": "2026-12-03T17:00:00Z",
+        "state": "planned",
+        "sync_id": "s-ip",
+        "title": "Meeting ip",
+        "user_set": false,
+        "why": "none"
+      },
+      {
+        "day": "2026-12-03",
+        "end_at": "2026-12-03T18:00:00Z",
+        "event_id": "EV-st",
+        "event_key": "x:EXT-st@2026-12-03T17:00Z",
+        "id": "st",
+        "meeting_id": null,
+        "meeting_url": null,
+        "modified_at": "2026-12-03T08:00:00Z",
+        "notebook": null,
+        "reason": null,
+        "record": true,
+        "record_on": "mac",
+        "recording_kind": "meeting",
+        "screens": "none",
+        "start_at": "2026-12-03T17:00:00Z",
+        "state": "recording",
+        "sync_id": "s-st",
+        "title": "Meeting st",
+        "user_set": false,
+        "why": "none"
+      }
+    ],
+    "last_tick": "2026-12-03T17:09:55Z",
+    "name": "unticked, another device, started: nothing",
+    "now": "2026-12-03T17:10:00Z"
+  },
+  {
+    "active": {
+      "end_at": "2026-12-03T08:30:00Z",
+      "event_key": "x:EXT-late@2026-12-03T07:30Z",
+      "item_id": "yesterday",
+      "kind": "today",
+      "meeting_id": "m-y"
+    },
+    "device": "mac",
+    "expected": [],
+    "items": [
+      {
+        "day": "2026-12-03",
+        "end_at": "2026-12-03T08:30:00Z",
+        "event_id": "EV-y",
+        "event_key": "x:EXT-late@2026-12-03T07:30Z",
+        "id": "y",
+        "meeting_id": null,
+        "meeting_url": null,
+        "modified_at": "2026-12-03T08:00:00Z",
+        "notebook": null,
+        "reason": null,
+        "record": true,
+        "record_on": "mac",
+        "recording_kind": "meeting",
+        "screens": "none",
+        "start_at": "2026-12-03T07:30:00Z",
+        "state": "planned",
+        "sync_id": "s-y",
+        "title": "Meeting y",
+        "user_set": false,
+        "why": "none"
+      }
+    ],
+    "last_tick": "2026-12-03T07:59:55Z",
+    "name": "the same event on yesterday's plan is recording it",
+    "now": "2026-12-03T08:00:00Z"
+  }
+]

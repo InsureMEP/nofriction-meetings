@@ -489,6 +489,8 @@ mod tests {
             meeting_url: None,
             notes: None,
             participants: vec![],
+            external_id: None,
+            self_status: None,
         }
     }
 

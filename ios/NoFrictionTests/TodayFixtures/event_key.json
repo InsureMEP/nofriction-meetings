@@ -1,0 +1,23 @@
+[
+  {
+    "name": "external id",
+    "external_id": "040000008200E0",
+    "event_id": "A1:B2",
+    "start": "2026-12-03T17:00:42Z",
+    "expected": "x:040000008200E0@2026-12-03T17:00Z"
+  },
+  {
+    "name": "no external id",
+    "external_id": null,
+    "event_id": "A1:B2",
+    "start": "2026-12-03T17:30:00Z",
+    "expected": "l:A1:B2@2026-12-03T17:30Z"
+  },
+  {
+    "name": "blank external id",
+    "external_id": "  ",
+    "event_id": "A1",
+    "start": "2026-12-03T17:00:00Z",
+    "expected": "l:A1@2026-12-03T17:00Z"
+  }
+]

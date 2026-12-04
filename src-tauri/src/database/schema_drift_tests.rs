@@ -434,3 +434,32 @@ async fn owner_db_copy_migrates_and_commits_pending_deletes() {
     drop(db);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Today (docs/AUTO_RECORDING.md §6.2): an old database gains the plan,
+/// rule and Your day tables and `meetings.started_by` / `plan_item_id`;
+/// its recordings read as the owner's. Running the migrations again is a
+/// no-op.
+#[tokio::test]
+async fn old_database_gains_the_today_tables_and_columns() {
+    let dir = tmp_dir("today");
+    let path = old_database(&dir).await;
+    let db = DatabaseManager::new(&path).await.unwrap();
+    migrate_all(&db).await;
+    let have = columns(db.pool()).await;
+    for table in ["autorecord_plan_items", "autorecord_rules", "day_notes", "day_note_sources"] {
+        assert!(have.contains_key(table), "{} missing", table);
+    }
+    let meetings = &have["meetings"];
+    assert!(meetings.contains("started_by") && meetings.contains("plan_item_id"));
+    let row: (Option<String>, Option<String>) =
+        sqlx::query_as("SELECT started_by, plan_item_id FROM meetings WHERE id = 'm1'").fetch_one(db.pool()).await.unwrap();
+    assert_eq!(row, (None, None), "an old recording is the owner's");
+    migrate_all(&db).await;
+    let idx: Option<String> =
+        sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_plan_items_day'")
+            .fetch_optional(db.pool())
+            .await
+            .unwrap();
+    assert!(idx.is_some());
+    let _ = std::fs::remove_dir_all(dir);
+}

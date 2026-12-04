@@ -583,6 +583,19 @@ pub struct StartPlan {
     /// choice (picker, tray submenu).
     #[serde(default)]
     pub remember: bool,
+    /// Who starts it: None = the owner; "up_next"; "today" (backend only,
+    /// docs/AUTO_RECORDING.md §6.5)
+    #[serde(default)]
+    pub started_by: Option<String>,
+    /// The Today plan item this recording records
+    #[serde(default)]
+    pub plan_item_id: Option<String>,
+    /// A Today recording's Screens: "none" | "whole" | "window"
+    #[serde(default)]
+    pub screens: Option<String>,
+    /// The calendar event to match (EventKit `eventIdentifier`)
+    #[serde(default)]
+    pub event_id: Option<String>,
 }
 
 /// The limit a start should use.

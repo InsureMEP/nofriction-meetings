@@ -1103,6 +1103,9 @@ impl DatabaseManager {
         // Topics and chat with your recordings (docs/TOPICS_AND_CHAT.md)
         crate::topics::ensure_schema(&mut conn).await?;
         crate::chat::ensure_schema(&mut conn).await?;
+        // Today: plan items, rules, Your day; meetings.started_by / plan_item_id
+        // (docs/AUTO_RECORDING.md §6.2)
+        crate::autorecord::ensure_schema(&mut conn).await?;
         // Sync change tracking: triggers on every synced table, so it runs
         // after all of them exist (docs/SYNC.md)
         crate::sync::store::ensure_schema(&mut conn).await?;
@@ -1209,7 +1212,11 @@ impl DatabaseManager {
 
     /// End a meeting
     pub async fn end_meeting(&self, id: &str) -> Result<(), sqlx::Error> {
-        let now = Utc::now();
+        self.end_meeting_at(id, Utc::now()).await
+    }
+    /// End a meeting at `now` (an Always on conversation ends at its last
+    /// speech, not when it is noticed)
+    pub async fn end_meeting_at(&self, id: &str, now: DateTime<Utc>) -> Result<(), sqlx::Error> {
         let now_str = now.to_rfc3339();
 
         // Get the start time to calculate duration

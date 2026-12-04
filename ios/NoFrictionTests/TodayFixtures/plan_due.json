@@ -1,0 +1,209 @@
+[
+  {
+    "name": "launch on a new day",
+    "last_plan_day": "2026-12-02",
+    "now_local": "2026-12-03T09:00:00-08:00",
+    "trigger": {
+      "kind": "launch"
+    },
+    "expected": true
+  },
+  {
+    "name": "first launch ever",
+    "last_plan_day": null,
+    "now_local": "2026-12-03T09:00:00-08:00",
+    "trigger": {
+      "kind": "launch"
+    },
+    "expected": true
+  },
+  {
+    "name": "launch the same day again",
+    "last_plan_day": "2026-12-03",
+    "now_local": "2026-12-03T15:00:00-08:00",
+    "trigger": {
+      "kind": "launch"
+    },
+    "expected": false
+  },
+  {
+    "name": "window to the front on a new day",
+    "last_plan_day": "2026-12-02",
+    "now_local": "2026-12-03T08:00:00-08:00",
+    "trigger": {
+      "kind": "front"
+    },
+    "expected": true
+  },
+  {
+    "name": "front the same day",
+    "last_plan_day": "2026-12-03",
+    "now_local": "2026-12-03T08:00:00-08:00",
+    "trigger": {
+      "kind": "front"
+    },
+    "expected": false
+  },
+  {
+    "name": "launch at 1 AM",
+    "last_plan_day": "2026-12-02",
+    "now_local": "2026-12-03T01:00:00-08:00",
+    "trigger": {
+      "kind": "launch"
+    },
+    "expected": true
+  },
+  {
+    "name": "then the 4 AM tick the same day",
+    "last_plan_day": "2026-12-03",
+    "now_local": "2026-12-03T04:00:00-08:00",
+    "trigger": {
+      "kind": "tick",
+      "woke": false,
+      "active": true
+    },
+    "expected": false
+  },
+  {
+    "name": "running across midnight: 12:30 AM tick",
+    "last_plan_day": "2026-12-03",
+    "now_local": "2026-12-04T00:30:00-08:00",
+    "trigger": {
+      "kind": "tick",
+      "woke": false,
+      "active": true
+    },
+    "expected": false
+  },
+  {
+    "name": "running: 3:59 AM activity",
+    "last_plan_day": "2026-12-03",
+    "now_local": "2026-12-04T03:59:00-08:00",
+    "trigger": {
+      "kind": "tick",
+      "woke": false,
+      "active": true
+    },
+    "expected": false
+  },
+  {
+    "name": "running: 4 AM activity",
+    "last_plan_day": "2026-12-03",
+    "now_local": "2026-12-04T04:00:00-08:00",
+    "trigger": {
+      "kind": "tick",
+      "woke": false,
+      "active": true
+    },
+    "expected": true
+  },
+  {
+    "name": "running: 4 AM wake",
+    "last_plan_day": "2026-12-03",
+    "now_local": "2026-12-04T04:00:05-08:00",
+    "trigger": {
+      "kind": "tick",
+      "woke": true,
+      "active": false
+    },
+    "expected": true
+  },
+  {
+    "name": "running: 4 AM, asleep and idle",
+    "last_plan_day": "2026-12-03",
+    "now_local": "2026-12-04T04:00:05-08:00",
+    "trigger": {
+      "kind": "tick",
+      "woke": false,
+      "active": false
+    },
+    "expected": false
+  },
+  {
+    "name": "running for several days",
+    "last_plan_day": "2026-12-01",
+    "now_local": "2026-12-04T09:00:00-08:00",
+    "trigger": {
+      "kind": "tick",
+      "woke": false,
+      "active": true
+    },
+    "expected": true
+  },
+  {
+    "name": "DST starts: first activity after 4 AM",
+    "last_plan_day": "2026-03-07",
+    "now_local": "2026-03-08T04:00:00-07:00",
+    "trigger": {
+      "kind": "tick",
+      "woke": false,
+      "active": true
+    },
+    "expected": true
+  },
+  {
+    "name": "DST starts: late that night",
+    "last_plan_day": "2026-03-08",
+    "now_local": "2026-03-08T23:30:00-07:00",
+    "trigger": {
+      "kind": "tick",
+      "woke": false,
+      "active": true
+    },
+    "expected": false
+  },
+  {
+    "name": "DST ends: the second 1:30 AM",
+    "last_plan_day": "2026-11-01",
+    "now_local": "2026-11-01T01:30:00-08:00",
+    "trigger": {
+      "kind": "front"
+    },
+    "expected": false
+  },
+  {
+    "name": "flew to Tokyo: a new local day",
+    "last_plan_day": "2026-12-03",
+    "now_local": "2026-12-04T01:00:00+09:00",
+    "trigger": {
+      "kind": "launch"
+    },
+    "expected": true
+  },
+  {
+    "name": "flew to Hawaii: still the same day",
+    "last_plan_day": "2026-12-03",
+    "now_local": "2026-12-03T22:00:00-10:00",
+    "trigger": {
+      "kind": "front"
+    },
+    "expected": false
+  },
+  {
+    "name": "clock moved back: last day in the future",
+    "last_plan_day": "2026-12-05",
+    "now_local": "2026-12-04T09:00:00-08:00",
+    "trigger": {
+      "kind": "launch"
+    },
+    "expected": true
+  },
+  {
+    "name": "iOS refresh at 4 AM",
+    "last_plan_day": "2026-12-03",
+    "now_local": "2026-12-04T04:00:00-08:00",
+    "trigger": {
+      "kind": "refresh"
+    },
+    "expected": true
+  },
+  {
+    "name": "iOS refresh early",
+    "last_plan_day": "2026-12-03",
+    "now_local": "2026-12-04T03:00:00-08:00",
+    "trigger": {
+      "kind": "refresh"
+    },
+    "expected": false
+  }
+]
