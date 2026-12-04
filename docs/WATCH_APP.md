@@ -499,10 +499,14 @@ notice (Continue / Not now).
   `URLRequest`, `NWConnection`, `SFSpeechRecognizer`, `SpeechAnalyzer`).
 
 ## Always on hardware spike (docs/AUTO_RECORDING.md §13.1)
-**Result: not run yet.** On 2026-12-04 Casey chose "skip spike": the primary
-design (AVAudioEngine, rotation in the background) is built. The spike is a
-**must-pass on real hardware before release**. The `-NFWatchAlwaysOnSpike`
-harness stays in Debug builds.
+**Result: not run yet.** On 2026-12-04 Casey confirmed himself: "skip
+confirmed" (the spike is skipped for this build; the primary design,
+AVAudioEngine with rotation in the background, is built and merged). The
+spike is a **release gate, not a merge gate**: it must pass on Casey's
+hardware before a build with watch Always on is released. If it fails, fall
+back to **D9 C, sending at Stop** (below). The `-NFWatchAlwaysOnSpike`
+harness stays in Debug builds. The full pre-release list is in
+[LAUNCH_CHECKLIST.md](LAUNCH_CHECKLIST.md) § "Today and Always on".
 
 How to run it:
 1. Build and install the **Debug** configuration of the `NoFriction` scheme

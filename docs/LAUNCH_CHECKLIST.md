@@ -92,6 +92,27 @@ days.
 | ☐ | Mac: upload 3.6.0 build38. The signed `.pkg` was packaged and scanned on 2026-10-03 (`dist-mas/`), but **not uploaded**. `scripts/release-mas.sh --upload` needs the profile and the `AC_PASSWORD` keychain item or an API key. | Terminal, Transporter | Eng |
 | ☐ | Wait for processing; check the build has no missing-compliance warning (both set `ITSAppUsesNonExemptEncryption=false`). | App Store Connect → TestFlight | Eng |
 
+### Today and Always on: pre-release checks on real devices
+Release gates, not merge gates (Casey, 2026-12-04): the code is merged with
+simulator and unit evidence only; none of these has run on hardware yet.
+Run them on Casey's devices before a build with Today and Always on is
+released, and write each result here. Spec: docs/AUTO_RECORDING.md §13.1–13.4.
+| ✓ | Check | Pass / what to do if it fails | Who |
+|---|---|---|---|
+| ☐ | **Watch Always on spike S0–S5** (docs/WATCH_APP.md "Always on hardware spike"): engine input, 60 min wrist down, background rotation, transfer while recording, battery, a call mid-run. | The table there. If S1 or S2 fails: D9 C, send at Stop (the iPhone's 6-minute part check must allow longer parts). S0: `AVAudioRecorder`. S4: battery stop at 30%. | Owner |
+| ☐ | iPhone: the **Record** and **Always on** controls start from the Lock Screen without opening the app, and the Live Activity shows (§13.2.1). | Recording starts; Live Activity on the Lock Screen and Dynamic Island. | Owner |
+| ☐ | iPhone: a Today notification tap starts the item with no sheet (§13.2.2). | The meeting records. | Owner |
+| ☐ | iPhone: Always on for 4 hours with the screen locked (§13.2.3). | Memory flat; audio parts right. | Owner |
+| ☐ | iPhone: Always on yields to a Today item and resumes after it, no tap (§13.2.4). | Listens again after the meeting. | Owner |
+| ☐ | iPhone: a phone call during Always on in the background (§13.3). | Resumes by itself, or the stop + "Always on stopped for a call" notification ships; write which here. | Owner |
+| ☐ | Mac (App Store build): **Open at login** (§13.4.1). | The app opens at login; Today and Always on run. | Owner |
+| ☐ | Mac: a Zoom meeting and a Meet tab both found as **Meeting window** (§13.4.2). | Only that window is captured; otherwise the item says "Meeting window not found, used the whole screen". | Owner |
+| ☐ | Mac: Screen Recording off gives an audio-only recording and no prompt (§13.4.3). | "Screens are off" shown; no system prompt. | Owner |
+| ☐ | Mac: sleep and wake during Always on (§13.4.4). | The conversation finishes at its last line; listening resumes after wake. | Owner |
+| ☐ | Mac: battery below 20% pauses Always on (§13.4.5). | "Paused: battery low"; resumes at 25% or on power. | Owner |
+| ☐ | Mac: a Today start with the window closed (§13.4.6). | The meeting records by itself. | Owner |
+| ☐ | Before reinstalling the app for these, no recording is running (CLAUDE.md, §13.4.7). | | Eng |
+
 ## 6. TestFlight: internal → external
 
 | ✓ | Task | Where | Who |
