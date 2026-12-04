@@ -7,6 +7,8 @@ import SwiftUI
 struct MeetingsView: View {
     @Query(sort: \Meeting.startedAt, order: .reverse) private var meetings: [Meeting]
     @Query(filter: #Predicate<Person> { !$0.isSelf }) private var people: [Person]
+    /// Your day of each day (its group's link, §5.7)
+    @Query private var dayNotes: [DayNote]
     @Environment(RecordingSession.self) private var session
     @Environment(RedactionCenter.self) private var redactions
     @Environment(\.modelContext) private var context
@@ -154,6 +156,20 @@ struct MeetingsView: View {
                 }
                 ForEach(sections) { section in
                     Section(section.title) {
+                        // The day's Your day (Pro): the page, or Make Your day
+                        if query.isEmpty {
+                            NavigationLink {
+                                YourDayPage(day: section.day)
+                            } label: {
+                                Label {
+                                    Text(YourDayPage.linkTitle(dayNotes.first { $0.day == section.day }))
+                                } icon: {
+                                    Image(systemName: "sun.max").foregroundStyle(Theme.accent)
+                                }
+                            }
+                            .accessibilityHint("One page of notes for this day")
+                            .accessibilityIdentifier("recordings-your-day")
+                        }
                         ForEach(section.meetings) { meeting in
                             NavigationLink(value: LibraryRoute.recording(RecordingRoute(meeting: meeting))) { MeetingRow(meeting: meeting) }
                             // Search: the lines that matched, each opening the recording at that moment
@@ -384,6 +400,8 @@ enum RecordingsGrouping {
     struct Section: Identifiable {
         var title: String
         var meetings: [Meeting]
+        /// Local `YYYY-MM-DD` (Your day's key)
+        var day: String = ""
         var id: String { title }
     }
 
@@ -392,7 +410,8 @@ enum RecordingsGrouping {
     static func byDate(_ meetings: [Meeting]) -> [Section] {
         let grouped = Dictionary(grouping: meetings) { Calendar.current.startOfDay(for: $0.startedAt) }
         return grouped.keys.sorted(by: >).map {
-            Section(title: $0.formatted(.dateTime.weekday(.wide).month(.wide).day()), meetings: grouped[$0]!)
+            Section(title: $0.formatted(.dateTime.weekday(.wide).month(.wide).day()), meetings: grouped[$0]!,
+                    day: TodayPlan.localDay($0))
         }
     }
 }

@@ -1823,6 +1823,8 @@ pub async fn delete_recording(db: &crate::database::DatabaseManager, meeting_id:
     db.delete_meeting(meeting_id)
         .await
         .map_err(|e| format!("Failed to delete meeting: {}", e))?;
+    // Always on's open conversation: the next line opens a new one
+    crate::always_on::live::forget(meeting_id);
 
     // Rows in other tables go with ON DELETE CASCADE; the meeting's files
     // (screenshots, screen video, cached frames) go here.

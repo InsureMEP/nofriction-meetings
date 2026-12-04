@@ -427,4 +427,59 @@ final class AlwaysOnPurgeTests: XCTestCase {
         XCTAssertEqual(note.sourceMeetingIDs, [m.id.uuidString])
         XCTAssertEqual(note.markdown, "## Decided\n- launch")
     }
+    func testYourDayByItselfIsDueTheDayBeforeAPlanAndWhenQuietHoursStart() throws {
+        let utc = try XCTUnwrap(TimeZone(identifier: "UTC"))
+        let at = { (s: String) in ISO8601DateFormatter().date(from: s)! }
+        XCTAssertEqual(YourDayAuto.dueDays(today: "2026-12-04", lastPlanDay: "2026-12-04", quietStartedAt: nil, timeZone: utc), ["2026-12-03"])
+        XCTAssertEqual(YourDayAuto.dueDays(today: "2026-12-04", lastPlanDay: "2026-12-03", quietStartedAt: nil, timeZone: utc), [],
+                       "today's plan isn't made yet")
+        XCTAssertEqual(YourDayAuto.dueDays(today: "2026-12-04", lastPlanDay: nil, quietStartedAt: at("2026-12-04T21:00:00Z"), timeZone: utc),
+                       ["2026-12-04"], "quiet hours in the evening: that day")
+        XCTAssertEqual(YourDayAuto.dueDays(today: "2026-12-05", lastPlanDay: "2026-12-05", quietStartedAt: at("2026-12-05T01:00:00Z"), timeZone: utc),
+                       ["2026-12-04"], "a start before noon belongs to the evening before; once")
+        XCTAssertEqual(YourDayAuto.dueDays(today: "2026-03-01", lastPlanDay: "2026-03-01", quietStartedAt: nil, timeZone: utc), ["2026-02-28"])
+    }
+    func testYourDayIsMadeByItselfOnceUnderTheAutomaticNotesRulesAndWaitsWhileRecording() async throws {
+        let key = AutoNotes.settingKey
+        let before = UserDefaults.standard.object(forKey: key)
+        UserDefaults.standard.set(true, forKey: key)
+        defer { UserDefaults.standard.set(before, forKey: key) }
+        let day = TodayPlan.localDay(.now)
+        let start = TodayPlan.dayBounds(of: .now, timeZone: .current).start.addingTimeInterval(3600)
+        let m = Meeting(title: "Planning", startedAt: start)
+        m.endedAt = start.addingTimeInterval(1200)
+        m.aiNotes = "## Summary\nWe planned the launch."
+        context.insert(m)
+        let s = Segment(text: "We will launch the beta on Monday morning.", start: start.addingTimeInterval(10), duration: 3)
+        context.insert(s)
+        s.meeting = m
+        try context.save()
+        let endpoint = AIEndpoint(provider: .custom, baseURL: URL(string: "http://127.0.0.1:11434/v1"), apiKey: nil, model: "m",
+                                  contextTokens: 32_768, consentGranted: true)
+        final class Box: @unchecked Sendable {
+            var recording = true
+            var asked = 0
+        }
+        let box = Box()
+        let complete: MeetingAI.Complete = { _, _, _ in
+            box.asked += 1
+            return "## Decided\n- launch"
+        }
+        let auto = YourDayAuto()
+        XCTAssertNil(auto.run(days: [day], isPro: false, endpoint: endpoint, context: context, complete: complete), "Pro only")
+        XCTAssertNil(auto.run(days: [day], isPro: true, endpoint: nil, context: context, complete: complete), "AI set up")
+        UserDefaults.standard.set(false, forKey: key)
+        XCTAssertNil(auto.run(days: [day], isPro: true, endpoint: endpoint, context: context, complete: complete), "Make notes automatically")
+        UserDefaults.standard.set(true, forKey: key)
+        let task = auto.run(days: [day], isPro: true, endpoint: endpoint, context: context, complete: complete,
+                            poll: .milliseconds(10), isRecording: { box.recording })
+        XCTAssertNotNil(task)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(box.asked, 0, "nothing is asked while something is recorded")
+        box.recording = false
+        await task?.value
+        XCTAssertEqual(box.asked, 1)
+        XCTAssertEqual(DayNoteStore.note(day: day, context: context)?.markdown, "## Decided\n- launch")
+        XCTAssertNil(auto.run(days: [day], isPro: true, endpoint: endpoint, context: context, complete: complete), "once per day")
+    }
 }

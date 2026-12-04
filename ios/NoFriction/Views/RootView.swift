@@ -55,20 +55,33 @@ struct RootView: View {
             redactions.recover(context: context)
             // Storage → Keep audio for: older audio goes (never with the default, Forever)
             Task { await SpacePrune.applyRetention(context: context, session: session, redactions: redactions) }
-            // Today: the day's plan at launch, then the checks while in front
-            today.planIfDue(.launch, inFront: scenePhase == .active)
-            Task { await scheduler.sceneChanged(active: scenePhase == .active) }
-            // A finished Always on conversation gets its notes like any recording (they wait while anything records)
+            // A finished Always on conversation gets its notes like any recording. They wait
+            // while something is recorded: a recording, or an open conversation (Always on
+            // listening to silence records nothing)
             let live = session, listener = alwaysOn
+            let recordingNow: @MainActor @Sendable () -> Bool = { live.phase != .idle || listener.conversationID != nil }
             listener.onConversationFinished = { [autoNotes, store, aiSettings, context] meeting in
                 autoNotes.recordingStopped(meeting, isPro: store.isPro, endpoint: aiSettings.endpoint(), context: context,
-                                           isRecording: { live.phase != .idle || listener.isListening })
+                                           isRecording: recordingNow)
             }
             // …and so does one made from the Apple Watch's Always on parts
             watchImporter.alwaysOn?.onConversationFinished = { [autoNotes, store, aiSettings, context] meeting in
                 autoNotes.recordingStopped(meeting, isPro: store.isPro, endpoint: aiSettings.endpoint(), context: context,
-                                           isRecording: { live.phase != .idle || listener.isListening })
+                                           isRecording: recordingNow)
             }
+            // Your day by itself (§5.7): for yesterday once today's plan is made, and for
+            // the evening's day when quiet hours start
+            today.onPlanned = { [store, aiSettings, context] day in
+                YourDayAuto.shared.run(days: YourDayAuto.dueDays(today: day, lastPlanDay: day, quietStartedAt: nil),
+                                       isPro: store.isPro, endpoint: aiSettings.endpoint(), context: context, isRecording: recordingNow)
+            }
+            listener.onQuietHoursStarted = { [store, aiSettings, context] at in
+                YourDayAuto.shared.run(days: YourDayAuto.dueDays(today: TodayPlan.localDay(at), lastPlanDay: nil, quietStartedAt: at),
+                                       isPro: store.isPro, endpoint: aiSettings.endpoint(), context: context, isRecording: recordingNow)
+            }
+            // Today: the day's plan at launch, then the checks while in front
+            today.planIfDue(.launch, inFront: scenePhase == .active)
+            Task { await scheduler.sceneChanged(active: scenePhase == .active) }
             // Keep Always on for: 90 seconds after launch, then once a day
             Task {
                 try? await Task.sleep(for: .seconds(90))

@@ -21,6 +21,8 @@ import type {
 export const TODAY_CHANGED_EVENT = "today_changed";
 /** Always on changed state (no payload) */
 export const ALWAYS_ON_CHANGED_EVENT = "always_on_changed";
+/** The microphone's level while Always on listens (`{ level }`, 0 to 1) */
+export const ALWAYS_ON_LEVEL_EVENT = "always_on_level";
 /** A Your day was made or removed (`{ day }` or nothing) */
 export const YOUR_DAY_CHANGED_EVENT = "your_day_changed";
 /** Any recording started, from the window, the tray, Up next or Today */

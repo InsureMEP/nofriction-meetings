@@ -821,6 +821,8 @@ const todayView = () => {
         people,
         // ?paired=1: Today syncs with an iPhone (Record on shows)
         paired: flags.get("paired") === "1",
+        // ?nowindow=1: the recording item's Meeting window wasn't found (§11)
+        window_not_found: flags.get("nowindow") === "1" ? todayItems.filter((i) => i.state === "recording").map((i) => i.id) : [],
     };
 };
 // The recorded Today item's recording says it recorded by itself
@@ -840,6 +842,7 @@ const ao = {
     quiet: "off",
     keep: "forever",
     timer: 0,
+    levelTimer: 0,
     line: 0,
 };
 let recordingNotice = "This meeting is recorded and transcribed with noFriction.";
@@ -891,6 +894,12 @@ function aoListen() {
     };
     window.setTimeout(say, 900);
     ao.timer = window.setInterval(say, 3200);
+    // The level meter (always_on_level): speech-like level while lines stream
+    window.clearInterval(ao.levelTimer);
+    ao.levelTimer = window.setInterval(() => {
+        if (ao.state !== "listening" || (live && !live.stopped)) return;
+        emitEvent("always_on_level", { level: 0.35 + Math.random() * 0.45 });
+    }, 120);
 }
 if (ALWAYS_ON) window.setTimeout(aoListen, 1500);
 

@@ -18,6 +18,7 @@ import {
     SCREENS_CHOICES,
     recordsOnLabel,
     SCREENS_OFF,
+    WINDOW_NOT_FOUND,
     moreLine,
     seriesValue,
     sortItems,
@@ -246,6 +247,7 @@ export function TodayCard({ screensAllowed = null }: TodayCardProps) {
                             }}
                             screensAllowed={screensAllowed}
                             paired={!!view.paired}
+                            windowNotFound={!!view.window_not_found?.includes(item.id)}
                         />
                     ))}
                 </ul>
@@ -308,13 +310,15 @@ interface TodayRowProps {
     screensAllowed: boolean | null;
     /** Today syncs with an iPhone: Record on is shown */
     paired: boolean;
+    /** The Meeting window wasn't found: the whole screen was used (§11) */
+    windowNotFound: boolean;
 }
 
-function TodayRow({ item, items, people, open, onToggleOpen, onPatch, onRule, screensAllowed, paired }: TodayRowProps) {
+function TodayRow({ item, items, people, open, onToggleOpen, onPatch, onRule, screensAllowed, paired, windowNotFound }: TodayRowProps) {
     const planned = item.state === "planned";
     const state = stateLabel(item, items);
     const why = planned ? whyLabel(item.why) : "";
-    const sub = [why, recordsOnLabel(item), state].filter(Boolean).join(" · ");
+    const sub = [why, recordsOnLabel(item), state, windowNotFound ? WINDOW_NOT_FOUND : ""].filter(Boolean).join(" · ");
     const panelId = `tday-item-${item.id}`;
     return (
         <li className={`tday__item is-${item.state}${open ? " is-open" : ""}`}>

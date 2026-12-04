@@ -1105,4 +1105,14 @@ final class AlwaysOnImporterTests: XCTestCase {
         await importer.run()
         XCTAssertTrue(meetings().isEmpty, "the deleted conversation isn't brought back")
     }
+    func testTheStateFileNeverHoldsTranscriptText() async throws {
+        let transcriber = ScriptedTranscriber { _, _ in [ScriptedTranscriber.line(Self.sentence, at: 0.5)] }
+        let importer = makeImporter(transcriber)
+        try stagePart(0)
+        await importer.run()
+        XCTAssertNotNil(meetings().first?.orderedSegments.first, "the line was kept")
+        let saved = try String(contentsOf: root.appending(path: "state.json"), encoding: .utf8)
+        XCTAssertTrue(saved.contains(session.uuidString), "the open session was saved")
+        XCTAssertFalse(saved.contains("onboarding"), "no transcript text outside the purge (Delete and Strike)")
+    }
 }

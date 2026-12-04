@@ -11,6 +11,8 @@ struct WatchRootView: View {
         Group {
             if model.recorder.machine.isActive && model.recorder.discreet {
                 DiscreetRecordingView()
+            } else if !model.recorder.machine.isActive && model.alwaysOn.isListening && model.alwaysOn.discreet {
+                DiscreetAlwaysOnView()
             } else {
                 TabView(selection: $model.page) {
                     NavigationStack {
@@ -399,7 +401,7 @@ struct StartFlowView: View {
                     Toggle("Discreet", isOn: $discreet)
                         .accessibilityIdentifier("watch-discreet")
                 } footer: {
-                    Text("A dim, low-distraction screen while recording, for lectures. The microphone indicator still shows; tell people you're recording.")
+                    Text("A dim, low-distraction screen while recording or with Always on, for lectures. The microphone indicator still shows; tell people you're recording.")
                 }
             }
             .navigationTitle("Record")
@@ -811,6 +813,125 @@ struct AlwaysOnListeningView: View {
         if let banner = model.todayBanner { return banner }
         if recentlyMarked { return "★ Marked" }
         return "Your iPhone writes it down"
+    }
+}
+
+/// Always on with Discreet (§8.1): the Discreet recording screen. Almost
+/// black with the faded logo; a tap anywhere marks ★ and shows how long it
+/// has listened; touch and hold, or turn the Digital Crown, for Turn off
+/// (two deliberate steps, like Discreet's Stop).
+struct DiscreetAlwaysOnView: View {
+    @Environment(WatchAppModel.self) private var model
+    @Environment(\.isLuminanceReduced) private var luminanceReduced
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var glanceUntil: Date?
+    @State private var flashUntil: Date?
+    @State private var showControls = false
+    @State private var crown = 0.0
+    @State private var crownTurned = 0.0
+    @State private var started = Date()
+
+    var body: some View {
+        let alwaysOn = model.alwaysOn
+        TimelineView(.animation(minimumInterval: 0.1, paused: luminanceReduced)) { ctx in
+            let now = ctx.date
+            let p = RecordingPresentation.make(discreet: true, luminanceReduced: luminanceReduced, reduceMotion: reduceMotion,
+                                               glancing: glanceUntil.map { now < $0 } ?? false,
+                                               markFlash: flashUntil.map { now < $0 } ?? false)
+            ZStack {
+                Color.black
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    .onTapGesture { tapped(p) }
+                    .onLongPressGesture(minimumDuration: 0.6) { showControls = true }
+                if let logo = p.logo {
+                    Image("DiscreetLogo")
+                        .renderingMode(.template)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 70, height: 70)
+                        .foregroundStyle(.white)
+                        .opacity(logo.opacity(at: now.timeIntervalSince(started)))
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+                VStack {
+                    Spacer()
+                    if p.showsGlanceTime {
+                        Text(ClockText.format(alwaysOn.machine.elapsed(at: now)))
+                            .font(.footnote.monospacedDigit())
+                            .foregroundStyle(.gray)
+                            .opacity(p.glanceOpacity)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .padding(.bottom, 4)
+            }
+        }
+        .toolbar(.hidden, for: .navigationBar)
+        .focusable()
+        .digitalCrownRotation($crown, from: -1_000_000, through: 1_000_000, by: 1, sensitivity: .low,
+                              isContinuous: true, isHapticFeedbackEnabled: false)
+        .onChange(of: crown) { old, new in
+            crownTurned += abs(new - old)
+            if crownTurned > 6 {
+                crownTurned = 0
+                showControls = true
+            }
+        }
+        .onChange(of: luminanceReduced) { _, reduced in
+            if !reduced { glance() }
+        }
+        .onAppear {
+            started = .now
+            glance()
+        }
+        .sheet(isPresented: $showControls) {
+            DiscreetAlwaysOnControlsView()
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Always on, Discreet")
+        .accessibilityHint("Double-tap to mark this moment. Touch and hold for more.")
+        .accessibilityAction { _ = alwaysOn.mark(.important) }
+        .accessibilityAction(named: "Controls") { showControls = true }
+        .accessibilityIdentifier("watch-always-on-discreet-screen")
+    }
+
+    private func tapped(_ p: RecordingPresentation) {
+        glance()
+        guard p.tapAnywhereMarks, model.alwaysOn.mark(.important) != nil else { return }
+        flashUntil = Date().addingTimeInterval(RecordingPresentation.markFlashSeconds)
+    }
+
+    private func glance() {
+        glanceUntil = Date().addingTimeInterval(RecordingPresentation.glanceSeconds)
+    }
+}
+
+/// Discreet Always on's controls, kept dim: Turn off.
+struct DiscreetAlwaysOnControlsView: View {
+    @Environment(WatchAppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        List {
+            Section {
+                Text("Always on · listening").font(.footnote)
+            }
+            Section {
+                Button("Turn off Always on", role: .destructive) {
+                    model.turnOffAlwaysOn()
+                    dismiss()
+                }
+                .accessibilityIdentifier("watch-always-on-discreet-off")
+            } footer: {
+                Text("What it heard so far goes to your iPhone.")
+            }
+        }
+        .foregroundStyle(.gray)
+        .tint(.gray)
+        .listRowBackground(Color.white.opacity(0.05))
+        .presentationBackground(Color.black)
     }
 }
 

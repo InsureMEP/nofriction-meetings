@@ -427,6 +427,10 @@ notice (Continue / Not now).
 - **Screen**: "Always on · listening" with the time, **Mark** (★), and
   **Turn off** in two steps. While Always on listens the Record button is
   replaced by this screen (one microphone user at a time).
+- **Discreet** works as for recordings: with the Discreet switch on (the
+  remembered setting), Always on shows the Discreet screen (the faded logo;
+  a tap marks ★ and shows how long it has listened; touch and hold, or turn
+  the crown, then **Turn off Always on**) and uses light haptics.
 - **Sending**: each closed part is queued for the iPhone at once, while
   listening continues; ordinary recordings still wait for Stop. A part is
   deleted only after the iPhone's ack (the existing flow). A part with no
@@ -720,7 +724,6 @@ xcodebuild test -project NoFriction.xcodeproj -scheme NoFrictionWatch \
 - Always on and Today on hardware: the §13.1 spike above, the complication
   on a watch face, the Today notification tap starting a recording, the
   haptic at a meeting's start under Always on, and quiet hours stopping it.
-  Discreet isn't offered for Always on yet.
 - Signed archive/upload with the watch app (needs the portal steps above).
 - Student mode on hardware: whether watchOS plays the app's haptics (the
   time-limit warning, marks) while the app is in the background with the

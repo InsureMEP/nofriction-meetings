@@ -104,6 +104,17 @@ impl ConversationClock {
         }
     }
 
+    /// The open conversation `deleted` was deleted: drop it without
+    /// finishing it, so the next kept line opens a new one. True when it was
+    /// the open one.
+    pub fn forget(&mut self, deleted: &str) -> bool {
+        if self.conversation() == Some(deleted) {
+            self.state = ClockState::Idle;
+            return true;
+        }
+        false
+    }
+
     fn ends_at(
         started: DateTime<FixedOffset>,
         last: DateTime<FixedOffset>,
@@ -298,6 +309,25 @@ pub const NOTEBOOK: &str = "Always on";
 pub const STARTED_BY: &str = "always_on";
 /// No payload: the window reads `always_on_status` again.
 pub const CHANGED_EVENT: &str = "always_on_changed";
+/// The microphone's level while Always on listens (§6.7 level meter):
+/// `{ level }`, 0 to 1, about 10 times a second. A number, never audio.
+pub const LEVEL_EVENT: &str = "always_on_level";
+/// Milliseconds between two level events
+pub const LEVEL_EVERY_MS: u128 = 100;
+
+/// The meter's level of some samples: their RMS on a 60 dB scale
+/// (-60 dBFS or quieter is 0, full scale is 1).
+pub fn meter_level(samples: &[f32]) -> f32 {
+    if samples.is_empty() {
+        return 0.0;
+    }
+    let mean = samples.iter().map(|s| s * s).sum::<f32>() / samples.len() as f32;
+    let rms = mean.sqrt();
+    if rms <= 0.0 || !rms.is_finite() {
+        return 0.0;
+    }
+    ((20.0 * rms.log10() + 60.0) / 60.0).clamp(0.0, 1.0)
+}
 /// Lines kept in memory while a conversation's row can't be made (§11)
 pub const MAX_HELD_SEGMENTS: usize = 200;
 pub const MAX_HELD_SECS: i64 = 10 * 60;
@@ -917,6 +947,35 @@ pub mod live {
             st.held.push(seg);
         }
 
+        /// Recording `meeting_id` was deleted. When it is the open
+        /// conversation, it is dropped without `finish_meeting` and the next
+        /// kept line opens a new one; late lines and pending finishes for it
+        /// are forgotten too.
+        pub fn forget(&self, host: &dyn Host, meeting_id: &str) {
+            let (was_open, capturing) = {
+                let mut st = self.st.lock();
+                let was_open = st.clock.forget(meeting_id);
+                st.pending.retain(
+                    |e| !matches!(e, ClockEvent::Finished { id: Some(id), .. } if id == meeting_id),
+                );
+                if st
+                    .last_finished
+                    .as_ref()
+                    .is_some_and(|(id, _)| id == meeting_id)
+                {
+                    st.last_finished = None;
+                }
+                (was_open, st.capturing)
+            };
+            if was_open {
+                log::info!("Always on: conversation {} was deleted", meeting_id);
+                if capturing {
+                    host.set_active(true, None);
+                }
+                host.changed();
+            }
+        }
+
         /// A recording is starting: finish the conversation, give the
         /// microphone up (§6.5).
         pub async fn yield_now(&self, host: &dyn Host) {
@@ -1141,6 +1200,14 @@ pub mod live {
         LIVE.conversation_for(&app_host()?, segment_start)
     }
 
+    /// Recording `meeting_id` was deleted (the Recordings list's Delete, Keep
+    /// Always on for, a Delete from the other device).
+    pub fn forget(meeting_id: &str) {
+        if let Some(host) = app_host() {
+            LIVE.forget(&host, meeting_id)
+        }
+    }
+
     /// A kept line whose conversation's row couldn't be made.
     pub fn hold(seg: HeldSegment) {
         LIVE.hold(seg)
@@ -1238,9 +1305,23 @@ pub mod live {
             tm.start();
             let to_whisper = tm.clone();
             let mixer = Arc::new(crate::audio_mixer::AudioMixer::new());
+            let app = self.app.clone();
+            let last_level = parking_lot::Mutex::new(std::time::Instant::now());
             let audio: Arc<dyn Fn(AudioBuffer) + Send + Sync> = Arc::new(move |buffer| {
                 if buffer.samples.is_empty() {
                     return;
+                }
+                // The card's level meter (microphone only, so every buffer is the mic)
+                {
+                    let mut last = last_level.lock();
+                    if last.elapsed().as_millis() >= LEVEL_EVERY_MS {
+                        *last = std::time::Instant::now();
+                        use tauri::Emitter;
+                        let _ = app.emit(
+                            LEVEL_EVENT,
+                            serde_json::json!({ "level": meter_level(&buffer.samples) }),
+                        );
+                    }
                 }
                 mixer.push_with(
                     buffer.source,
@@ -1389,7 +1470,8 @@ pub mod live {
 /// Recordings list's Delete (`commands::delete_recording`: the row with its
 /// transcript and AI outputs, the files, and the sync tombstone). Runs when
 /// the setting is chosen, 90 seconds after launch and once a day; never
-/// while anything records.
+/// while a recording runs. While only Always on listens it runs, and leaves
+/// the open conversation alone.
 pub mod retention {
     use super::*;
     use once_cell::sync::Lazy;
@@ -1441,13 +1523,21 @@ pub mod retention {
         }
     }
 
-    /// Delete what `keep` no longer keeps; `busy`: something records, so
-    /// nothing is deleted. One failure doesn't stop the others.
+    /// Whether the sweep waits: a recording runs or one is starting. Always
+    /// on listening doesn't count (its open conversation is left alone).
+    pub fn busy(active: &crate::recording_state::Active, starting: bool) -> bool {
+        starting || active.is_recording()
+    }
+
+    /// Delete what `keep` no longer keeps, except `open` (Always on's open
+    /// conversation); `busy`: a recording runs, so nothing is deleted. One
+    /// failure doesn't stop the others.
     pub async fn sweep<F, Fut>(
         pool: &Pool<Sqlite>,
         keep: &str,
         now: DateTime<Utc>,
         busy: bool,
+        open: Option<&str>,
         delete: F,
     ) -> Result<Sweep, sqlx::Error>
     where
@@ -1465,6 +1555,9 @@ pub mod retention {
         };
         let mut out = Sweep::default();
         for id in older_than(pool, now - Duration::days(days)).await? {
+            if open == Some(id.as_str()) {
+                continue;
+            }
             match delete(id.clone()).await {
                 Ok(()) => out.deleted += 1,
                 Err(e) => {
@@ -1495,13 +1588,15 @@ pub mod retention {
             .ok()
             .flatten()
             .unwrap_or_else(|| "forever".into());
-        let busy = crate::commands::start_in_progress()
-            || !matches!(
-                crate::recording_state::active_for(&state),
-                crate::recording_state::Active::None
-            );
+        let active = crate::recording_state::active_for(&state);
+        let busy = busy(&active, crate::commands::start_in_progress());
+        let open = match &active {
+            crate::recording_state::Active::AlwaysOn { conversation } => conversation.clone(),
+            _ => None,
+        }
+        .or_else(|| live::LIVE.status().conversation);
         let db = state.database.clone();
-        let out = sweep(db.pool(), &keep, Utc::now(), busy, |id| {
+        let out = sweep(db.pool(), &keep, Utc::now(), busy, open.as_deref(), |id| {
             let db = db.clone();
             async move { crate::commands::delete_recording(&db, &id).await }
         })
@@ -1517,7 +1612,7 @@ pub mod retention {
     }
 
     /// 90 seconds after launch, then once a day (every 10 minutes while
-    /// something records, so it runs soon after).
+    /// a recording runs, so it runs soon after).
     pub fn start(app: tauri::AppHandle) {
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_secs(90)).await;
@@ -2030,6 +2125,47 @@ mod tests {
         assert_eq!(live.status().conversation.as_deref(), Some("c1"));
     }
 
+    #[test]
+    fn the_meter_follows_the_microphone_level() {
+        assert_eq!(meter_level(&[]), 0.0);
+        assert_eq!(meter_level(&[0.0; 160]), 0.0, "silence");
+        assert_eq!(meter_level(&[0.0001; 160]), 0.0, "below -60 dBFS");
+        let full = meter_level(&[1.0, -1.0, 1.0, -1.0]);
+        assert!((full - 1.0).abs() < 1e-6, "full scale");
+        let speech = meter_level(&[0.1, -0.1, 0.1, -0.1]);
+        assert!((speech - 2.0 / 3.0).abs() < 1e-3, "-20 dBFS is two thirds");
+        assert!(meter_level(&[f32::NAN; 4]) == 0.0);
+    }
+
+    #[tokio::test]
+    async fn deleting_the_open_conversation_lets_the_next_line_open_a_new_one() {
+        let f = Fake::new("2026-12-03T09:00:00-08:00");
+        let live = Live::new();
+        live.start(&f).await.unwrap();
+        let first = live.conversation_for(&f, f.at(0)).unwrap();
+        *f.last_speech.lock() = Some(f.at(1));
+        f.run(&live, 10).await;
+        // Another recording's delete changes nothing
+        live.forget(&f, "someone-else");
+        assert_eq!(live.status().conversation.as_deref(), Some(first.as_str()));
+        live.forget(&f, &first);
+        assert_eq!(live.status().conversation, None);
+        assert_eq!(*f.active.lock(), Some(None), "still listening");
+        assert_eq!(live.status().state, "listening");
+        let next = live.conversation_for(&f, f.at(0)).unwrap();
+        assert_ne!(next, first, "the next kept line opens a new conversation");
+        assert_eq!(f.rows.lock().len(), 2);
+        f.run(&live, 11 * 60).await;
+        assert_eq!(
+            f.finished()
+                .iter()
+                .map(|(id, _)| id.clone())
+                .collect::<Vec<_>>(),
+            vec![next],
+            "the deleted one is never finished"
+        );
+    }
+
     #[tokio::test]
     async fn a_recording_takes_the_microphone_and_gives_it_back() {
         let f = Fake::new("2026-12-03T09:00:00-08:00");
@@ -2363,7 +2499,7 @@ mod tests {
         assert_eq!(retention::count(pool, "forever", now).await.unwrap(), 0);
         assert_eq!(retention::count(pool, "30", now).await.unwrap(), 1);
         assert_eq!(retention::count(pool, "7", now).await.unwrap(), 2);
-        let out = retention::sweep(pool, "30", now, false, |id| {
+        let out = retention::sweep(pool, "30", now, false, None, |id| {
             let db = &db;
             async move { crate::commands::delete_recording(db, &id).await }
         })
@@ -2406,7 +2542,7 @@ mod tests {
         }
         let pool = db.pool();
         let tried = PMutex::new(Vec::new());
-        let out = retention::sweep(pool, "90", now, true, |id| {
+        let out = retention::sweep(pool, "90", now, true, None, |id| {
             tried.lock().push(id);
             async { Ok(()) }
         })
@@ -2416,7 +2552,7 @@ mod tests {
             out.skipped && tried.lock().is_empty(),
             "never while something records"
         );
-        let out = retention::sweep(pool, "90", now, false, |id| {
+        let out = retention::sweep(pool, "90", now, false, None, |id| {
             let db = &db;
             async move {
                 if id == "a2" {
@@ -2433,6 +2569,48 @@ mod tests {
             db.get_meeting("a1").await.unwrap().is_none()
                 && db.get_meeting("a3").await.unwrap().is_none()
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn retention_runs_while_always_on_listens_and_spares_the_open_conversation() {
+        use crate::recording_state::Active;
+        let listening = Active::AlwaysOn {
+            conversation: Some("a1".into()),
+        };
+        assert!(
+            !retention::busy(&listening, false),
+            "Always on listening isn't a recording"
+        );
+        assert!(!retention::busy(
+            &Active::AlwaysOn { conversation: None },
+            false
+        ));
+        assert!(retention::busy(&Active::None, true), "a start under way");
+        assert!(retention::busy(
+            &Active::Recording {
+                meeting_id: "m".into(),
+                started_by: None,
+                plan_item_id: None
+            },
+            false
+        ));
+        let (dir, db) = db().await;
+        let now = Utc::now();
+        recording(&db, "a1", Some(STARTED_BY), 100).await;
+        recording(&db, "a2", Some(STARTED_BY), 100).await;
+        let out = retention::sweep(db.pool(), "90", now, false, Some("a1"), |id| {
+            let db = &db;
+            async move { crate::commands::delete_recording(db, &id).await }
+        })
+        .await
+        .unwrap();
+        assert_eq!((out.deleted, out.failed, out.skipped), (1, 0, false));
+        assert!(
+            db.get_meeting("a1").await.unwrap().is_some(),
+            "the open conversation is kept"
+        );
+        assert!(db.get_meeting("a2").await.unwrap().is_none());
         let _ = std::fs::remove_dir_all(dir);
     }
 }

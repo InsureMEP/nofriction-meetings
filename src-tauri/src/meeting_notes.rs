@@ -786,9 +786,10 @@ pub mod run {
             let Ok(guard) = reserve(&app, &meeting_id) else { return };
             tokio::time::sleep(SETTLE_AFTER_STOP).await;
             // Nothing automatic runs while a recording does (a new segment or
-            // the next meeting may already have started): wait for it to stop
+            // the next meeting, or an Always on conversation, may already have
+            // started): wait for it to stop
             let mut waited = std::time::Duration::ZERO;
-            while state.capture_engine.read().is_recording() {
+            while crate::recording_state::active_for(&state).records_now() {
                 if waited.is_zero() {
                     let label = "Waiting for the recording to stop…";
                     if let Some(l) = RUNNING.lock().get_mut(&meeting_id) {

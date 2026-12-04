@@ -153,7 +153,8 @@ and the ones you leave on record by themselves.
   closes or the event is over; at the latest 30 minutes after the event's
   end you get the 30-second countdown. **Meeting window** finds the
   meeting's window (Zoom, Teams, Meet in your browser and so on); with no
-  window after 2 minutes it uses the whole screen. Without Screen
+  window after 2 minutes it uses the whole screen, and the meeting says
+  "Meeting window not found, used the whole screen". Without Screen
   Recording allowed it records audio only and says "Screens are off:
   Screen Recording isn't allowed". It works with the window closed.
 - **States**: **Recording now**, **Recorded** (**Open** opens it; the
@@ -180,7 +181,7 @@ on this Mac as it's said, in the background.
   last thing said, at midnight, or after 3 hours. Nothing is kept while
   nobody speaks. Only the microphone is recorded: no screens and no
   computer audio.
-- **The card**: **Listening** with a level meter (it moves with speech),
+- **The card**: **Listening** with a level meter (the microphone's level),
   what's being said, **Type a note** (it goes into the current
   conversation, and starts one if none is open), **Pause**, **Turn off**.
   While paused it says why.
@@ -196,6 +197,10 @@ on this Mac as it's said, in the background.
   "Always on · 6 conversations · 3 h 10 min"; click it to see them. Each
   has an **Always on** tag. Search, notes, Chat, Delete and Strike work as
   for any recording.
+- **Automatic notes** (with **Make notes automatically** on): each
+  conversation, and each meeting, gets its notes by itself once nobody is
+  talking. They wait while a conversation is being recorded, not while
+  Always on only listens.
 - **Keep Always on for** (**Settings → Recording**): **Forever**, **1
   year**, **90 days**, **30 days** or **7 days**. A shorter choice deletes
   older Always on recordings, after a confirmation with the count (with
@@ -203,7 +208,7 @@ on this Mac as it's said, in the background.
 - **The menu bar icon** is a red dot while anything records, Always on
   included.
 
-### Your day (Mac, noFriction Pro)
+### Your day (Mac, iPhone and iPad, noFriction Pro)
 
 **Make Your day** turns a day's recordings into one page of notes: what
 was decided, to-dos, follow-ups, people, and a line per conversation and
@@ -213,6 +218,9 @@ again. With **Make notes automatically** on, it's made by itself when the
 next day's plan is made or when quiet hours start. If a recording of that
 day is deleted or struck, Your day is removed ("Your day was removed
 because a recording changed. Make again.").
+On iPhone and iPad, **Your day** is the first row of each day in
+Recordings, a section on the **Always on** notebook's page, and a button on
+the Always on card; each device makes its own.
 
 ### Copy recording notice and Open at login (Mac)
 

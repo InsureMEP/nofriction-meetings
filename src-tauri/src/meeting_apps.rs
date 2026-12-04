@@ -616,6 +616,30 @@ pub mod live {
     use tauri::{AppHandle, Manager};
 
     static GENERATION: AtomicU64 = AtomicU64::new(0);
+    /// Recordings whose Meeting window wasn't found, so the whole screen was
+    /// used (§11: the Today item says so). Ids only; this run of the app.
+    static WINDOW_NOT_FOUND: once_cell::sync::Lazy<parking_lot::Mutex<std::collections::HashSet<String>>> =
+        once_cell::sync::Lazy::new(Default::default);
+
+    /// The Meeting window of recording `meeting_id` wasn't found and the
+    /// whole screen was used.
+    pub fn window_not_found(meeting_id: &str) -> bool {
+        WINDOW_NOT_FOUND.lock().contains(meeting_id)
+    }
+
+    fn note_window_not_found(app: &AppHandle, meeting_id: &str) {
+        use tauri::Emitter;
+        {
+            let mut set = WINDOW_NOT_FOUND.lock();
+            if set.len() >= 200 {
+                set.clear();
+            }
+            if !set.insert(meeting_id.to_string()) {
+                return;
+            }
+        }
+        let _ = app.emit(crate::autorecord::CHANGED_EVENT, ());
+    }
 
     /// The recording stopped: the resolver ends at its next look.
     pub fn stop() {
@@ -654,7 +678,8 @@ pub mod live {
                 if !ours {
                     break;
                 }
-                let found = if crate::commands::check_screen_recording_permission() {
+                let allowed = crate::commands::check_screen_recording_permission();
+                let found = if allowed {
                     let t = target.clone();
                     tokio::task::spawn_blocking(move || {
                         crate::capture_engine::CaptureEngine::list_capture_sources(false)
@@ -676,7 +701,11 @@ pub mod live {
                             t.iter().map(|x| x.key()).collect::<Vec<_>>().join(", ")
                         ),
                         RecordingTargets::WholeScreen => {
-                            log::info!("Meeting window: none found for recording {}, using the whole screen", meeting_id)
+                            log::info!("Meeting window: none found for recording {}, using the whole screen", meeting_id);
+                            // Without Screen Recording the item says "Screens are off" instead
+                            if allowed {
+                                note_window_not_found(&app, &meeting_id);
+                            }
                         }
                         RecordingTargets::Nothing => {}
                     }

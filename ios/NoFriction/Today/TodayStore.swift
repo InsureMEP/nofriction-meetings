@@ -80,6 +80,8 @@ final class TodayStore {
     /// Bumped on every change: the scheduler plans its notifications again
     private(set) var revision = 0
     @ObservationIgnored var onChange: (() -> Void)?
+    /// A plan was made for `day` (automatic Your day for the day before, §5.7)
+    @ObservationIgnored var onPlanned: ((String) -> Void)?
 
     init(context: ModelContext, env: Env = .live()) {
         self.context = context
@@ -163,6 +165,7 @@ final class TodayStore {
         more = outcome.more + read.more
         env.defaults.set(day, forKey: Keys.lastPlanDay)
         reload()
+        onPlanned?(day)
         if notify, let notice = TodayPlan.planNotice(items.map(\.value), device: Self.device) {
             env.notify(notice.title, notice.body)
         }

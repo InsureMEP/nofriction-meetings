@@ -28,6 +28,17 @@ impl Active {
     pub fn is_recording(&self) -> bool {
         matches!(self, Active::Recording { .. })
     }
+    /// Something is being recorded: a recording, or an Always on
+    /// conversation that is open. Work nobody clicked for (automatic notes,
+    /// automatic Your day, Keep Always on for) waits while this is true;
+    /// Always on listening with no conversation open records nothing.
+    pub fn records_now(&self) -> bool {
+        match self {
+            Active::None => false,
+            Active::AlwaysOn { conversation } => conversation.is_some(),
+            Active::Recording { .. } => true,
+        }
+    }
 }
 
 static ACTIVE: Lazy<Mutex<Active>> = Lazy::new(|| Mutex::new(Active::None));
@@ -147,6 +158,22 @@ mod tests {
         let ao = Active::AlwaysOn { conversation: None };
         assert_eq!(combine(ao.clone(), true, None), ao);
         assert!(!ao.is_recording() && rec("m").is_recording() && !Active::None.is_recording());
+    }
+    #[test]
+    fn background_work_waits_only_while_something_is_recorded() {
+        assert!(rec("m").records_now(), "a recording");
+        assert!(
+            Active::AlwaysOn {
+                conversation: Some("c1".into())
+            }
+            .records_now(),
+            "an open Always on conversation"
+        );
+        assert!(
+            !Active::AlwaysOn { conversation: None }.records_now(),
+            "Always on listening, nobody speaking"
+        );
+        assert!(!Active::None.records_now());
     }
 
     #[test]

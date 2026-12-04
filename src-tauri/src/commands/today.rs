@@ -36,6 +36,9 @@ pub struct TodayView {
     pub people: std::collections::BTreeMap<String, Vec<crate::autorecord::Attendee>>,
     /// Today syncs with an iPhone (E2): Record on offers the other devices
     pub paired: bool,
+    /// Items whose Meeting window wasn't found, so the whole screen was used
+    /// (§11 "Meeting window not found, used the whole screen")
+    pub window_not_found: Vec<String>,
 }
 
 /// Each item's attendees, matched by the event's identifier.
@@ -66,7 +69,17 @@ async fn view(host: &dyn live::Host, error: Option<String>) -> Result<TodayView,
     let day = crate::autorecord::local_day(now_local());
     let items = store::load_day(host.pool(), &day).await?;
     let people = people_of(&items, &live::MONITOR.events(&day).unwrap_or_default());
+    let window_not_found = items
+        .iter()
+        .filter(|i| {
+            i.meeting_id
+                .as_deref()
+                .is_some_and(crate::meeting_apps::live::window_not_found)
+        })
+        .map(|i| i.id.clone())
+        .collect();
     Ok(TodayView {
+        window_not_found,
         paired: host.paired().await,
         enabled: live::enabled(host).await,
         items,

@@ -137,40 +137,22 @@ struct AlwaysOnNoticeSheet: View {
     }
 }
 
-/// Your day (E3, Pro): one page of notes per day, newest first, with Make
-/// Your day / Make again.
+/// Your day (E3, Pro) from the Always on card: today's Make Your day / Make
+/// again, then every day's page, newest first.
 struct YourDaySheet: View {
-    @Environment(Store.self) private var store
-    @Environment(AISettings.self) private var aiSettings
-    @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @Query(sort: \DayNote.day, order: .reverse) private var notes: [DayNote]
-    @State private var making = false
-    @State private var error: String?
-    @State private var showPaywall = false
-
     private var today: String { TodayPlan.localDay(.now) }
-
     var body: some View {
         NavigationStack {
             List {
                 Section {
-                    Button(note(today) == nil || note(today)?.wasRemoved == true ? "Make Your day" : "Make again") { make(today) }
-                        .disabled(making)
-                        .accessibilityIdentifier("make-your-day")
-                    if making { ProgressView("Making Your day…") }
-                    if let error { Text(error).foregroundStyle(Theme.recording) }
+                    YourDayMakeButton(day: today, note: notes.first { $0.day == today })
                 } footer: {
-                    Text("Made from today's recordings and your typed notes, with the AI you set up. Deleting or striking something in one of them removes it.")
+                    Text(YourDayPage.footer)
                 }
                 ForEach(notes, id: \.id) { day in
-                    Section(day.day) {
-                        if day.wasRemoved {
-                            Text(DayNote.removedMarker).foregroundStyle(.secondary)
-                        } else {
-                            NotesMarkdownView(markdown: day.markdown)
-                        }
-                    }
+                    Section(YourDayPage.dayLabel(day.day)) { YourDayText(note: day) }
                 }
             }
             .scrollContentBackground(.hidden)
@@ -178,13 +160,77 @@ struct YourDaySheet: View {
             .navigationTitle("Your day")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .sheet(isPresented: $showPaywall) { PaywallView(feature: .yourDay) }
         }
     }
-
-    private func note(_ day: String) -> DayNote? { notes.first { $0.day == day } }
-
-    private func make(_ day: String) {
+}
+/// One day's Your day (§5.7): its page, and Make Your day / Make again. Opened
+/// from the day's group in Recordings and from the Always on notebook's page.
+struct YourDayPage: View {
+    let day: String
+    @Query private var notes: [DayNote]
+    init(day: String) {
+        self.day = day
+        _notes = Query(filter: #Predicate<DayNote> { $0.day == day })
+    }
+    static let footer = "Made from the day's recordings and your typed notes, with the AI you set up. Deleting or striking something in one of them removes it."
+    /// "Thursday, December 4" for "2026-12-04"
+    static func dayLabel(_ day: String, timeZone: TimeZone = .current) -> String {
+        let p = day.split(separator: "-").compactMap { Int($0) }
+        guard p.count == 3, let date = TodayPlan.gregorian(timeZone).date(from: DateComponents(year: p[0], month: p[1], day: p[2])) else { return day }
+        return date.formatted(.dateTime.weekday(.wide).month(.wide).day())
+    }
+    /// What a link to it says: "Your day" when there is one, else "Make Your day"
+    static func linkTitle(_ note: DayNote?) -> String {
+        guard let note, !note.wasRemoved else { return "Make Your day" }
+        return "Your day"
+    }
+    var body: some View {
+        List {
+            Section {
+                YourDayMakeButton(day: day, note: notes.first)
+            } footer: {
+                Text(Self.footer)
+            }
+            if let note = notes.first {
+                Section { YourDayText(note: note) }
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(Theme.background)
+        .navigationTitle(Self.dayLabel(day))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+/// A day's notes, or the marker after a Delete or Strike removed them.
+private struct YourDayText: View {
+    let note: DayNote
+    var body: some View {
+        if note.wasRemoved {
+            Text(DayNote.removedMarker).foregroundStyle(.secondary)
+        } else {
+            NotesMarkdownView(markdown: note.markdown)
+        }
+    }
+}
+/// Make Your day / Make again for one day (Pro; paywall `your_day`).
+struct YourDayMakeButton: View {
+    let day: String
+    let note: DayNote?
+    @Environment(Store.self) private var store
+    @Environment(AISettings.self) private var aiSettings
+    @Environment(\.modelContext) private var context
+    @State private var making = false
+    @State private var error: String?
+    @State private var showPaywall = false
+    var body: some View {
+        Button(note == nil || note?.wasRemoved == true ? "Make Your day" : "Make again") { make() }
+            .disabled(making)
+            .accessibilityIdentifier("make-your-day")
+            .sheet(isPresented: $showPaywall) { PaywallView(feature: .yourDay) }
+        if making { ProgressView("Making Your day…") }
+        if let error { Text(error).foregroundStyle(Theme.recording) }
+    }
+    private func make() {
         guard store.isPro else {
             showPaywall = true
             return

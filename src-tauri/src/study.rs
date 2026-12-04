@@ -355,11 +355,13 @@ pub async fn wait_while(mut recording: impl FnMut() -> bool, step: std::time::Du
     true
 }
 
-/// Whether a recording is running right now. False before the app is up.
+/// Whether something is being recorded right now: a recording, or an open
+/// Always on conversation (Always on listening to silence records nothing).
+/// False before the app is up.
 pub fn recording_now() -> bool {
     use tauri::Manager;
     crate::notifications::app()
-        .and_then(|app| app.try_state::<crate::AppState>().map(|s| s.capture_engine.read().is_recording()))
+        .and_then(|app| app.try_state::<crate::AppState>().map(|s| crate::recording_state::active_for(&s).records_now()))
         .unwrap_or(false)
 }
 

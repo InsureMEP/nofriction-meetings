@@ -163,3 +163,56 @@ enum DayNoteStore {
         return removed
     }
 }
+/// Your day by itself (§5.7 "Automatically"), under the automatic-notes
+/// rules: Make notes automatically on, Pro, AI set up and consent already
+/// given. Made for day D when the plan for D+1 is made, or when quiet hours
+/// start on D (a start before noon belongs to the evening before), whichever
+/// is first; once per day per run, only when D has no Your day yet. Every
+/// request waits while something is recorded. A failure is silent: Make
+/// Your day is there.
+@MainActor
+final class YourDayAuto {
+    static let shared = YourDayAuto()
+    /// Days tried this run
+    private(set) var tried: Set<String> = []
+    /// The days due (pure; the Mac's `day_notes::auto::due_days`).
+    nonisolated static func dueDays(today: String, lastPlanDay: String?, quietStartedAt: Date?,
+                                    timeZone: TimeZone = .current) -> [String] {
+        var out: [String] = []
+        let cal = TodayPlan.gregorian(timeZone)
+        func day(_ d: Date) -> String { TodayPlan.localDay(d, timeZone: timeZone) }
+        func previous(_ key: String) -> String? {
+            let p = key.split(separator: "-").compactMap { Int($0) }
+            guard p.count == 3, let d = cal.date(from: DateComponents(year: p[0], month: p[1], day: p[2])),
+                  let y = cal.date(byAdding: .day, value: -1, to: d) else { return nil }
+            return day(y)
+        }
+        if lastPlanDay == today, let y = previous(today) { out.append(y) }
+        if let t = quietStartedAt {
+            let d = cal.component(.hour, from: t) < 12 ? previous(day(t)) : day(t)
+            if let d, !out.contains(d) { out.append(d) }
+        }
+        return out
+    }
+    /// Make what's due. `isRecording`: a recording runs or an Always on
+    /// conversation is being written (every request waits while it's true).
+    @discardableResult
+    func run(days: [String], isPro: Bool, endpoint: AIEndpoint?, context: ModelContext,
+             complete: MeetingAI.Complete? = nil, poll: Duration = .seconds(5),
+             isRecording: @escaping @MainActor @Sendable () -> Bool = { false }) -> Task<Void, Never>? {
+        let days = days.filter { !tried.contains($0) }
+        guard !days.isEmpty, AutoNotes.isOn, isPro, let endpoint, !endpoint.needsConsent || endpoint.consentGranted else { return nil }
+        tried.formUnion(days)
+        let ask = complete ?? MeetingAI.liveComplete(endpoint)
+        let run: MeetingAI.Complete = { messages, maxTokens, temperature in
+            while await isRecording() { try await Task.sleep(for: poll) }
+            return try await ask(messages, maxTokens, temperature)
+        }
+        return Task { @MainActor in
+            for day in days where DayNoteStore.note(day: day, context: context) == nil {
+                guard !DayNoteMaker.recordings(day: day, context: context).isEmpty else { continue }
+                _ = try? await DayNoteMaker.make(day: day, isPro: isPro, endpoint: endpoint, context: context, complete: run)
+            }
+        }
+    }
+}

@@ -307,6 +307,7 @@ final class TopicStoreTests: XCTestCase {
         XCTAssertEqual(sections.count, 2, "two days")
         XCTAssertEqual(sections[0].meetings.map(\.title), ["C"], "newest day first")
         XCTAssertEqual(sections[1].meetings.map(\.title), ["B", "A"], "the order given inside a day")
+        XCTAssertEqual(sections[0].day, TodayPlan.localDay(c.startedAt), "each day's key for its Your day")
         XCTAssertEqual(sections.flatMap(\.meetings).count, 3, "each recording listed once, whatever its topics")
     }
 

@@ -170,6 +170,8 @@ final class AlwaysOnController {
     @ObservationIgnored private let context: ModelContext
     /// A conversation finished (its recording is complete): automatic notes
     @ObservationIgnored var onConversationFinished: ((Meeting) -> Void)?
+    /// Quiet hours started and Always on stopped for them (automatic Your day, §5.7)
+    @ObservationIgnored var onQuietHoursStarted: ((Date) -> Void)?
     /// A recording is running: Always on waits for it to give the microphone back
     @ObservationIgnored var recordingIsActive: () -> Bool = { false }
 
@@ -335,6 +337,7 @@ final class AlwaysOnController {
         case .battery: env.notify("always-on-stopped", "Always on stopped: battery low", "Tap to turn it back on.", nil)
         case .disk: env.notify("always-on-stopped", "Always on stopped: storage almost full", "Free some space, then tap to turn it back on.", nil)
         case .quietHours:
+            onQuietHoursStarted?(env.now())
             env.notify("always-on-stopped", "Always on is off for quiet hours", "You'll get a reminder when they're over.", nil)
             if let end = QuietHours.nextEnd(quietHours, after: env.now(), timeZone: env.timeZone()) {
                 env.notify("always-on-quiet-over", "Quiet hours are over", "Tap to turn Always on back on.", end)

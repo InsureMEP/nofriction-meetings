@@ -192,7 +192,10 @@ these rules apply.
     anything that asks the AI on a timer or on what is said. Automatic
     notes wait until no recording is running
     (`meeting_notes::run::after_stop`; iPhone `AutoNotes`, which checks
-    before every request). Two things the user starts themselves may run
+    before every request). An open Always on conversation counts as a
+    recording; Always on listening with nobody talking doesn't
+    (`recording_state::Active::records_now`; iPhone
+    `AlwaysOnController.conversationID`). Two things the user starts themselves may run
     during a recording: **Make notes** for another recording, and **Ask**
     (owner decision 2026-11-17: "i want to be able to immediately ask
     about things that are being talked about").

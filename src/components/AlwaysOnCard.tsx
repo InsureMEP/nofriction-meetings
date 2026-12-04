@@ -15,7 +15,7 @@ import type { LiveTranscript } from "../hooks/useTranscripts";
 import type { TranscriptEvent } from "../lib/tauri";
 import { splitMarkers, type StoredMarker, type TypedNote } from "../lib/studyLogic";
 import { notifyMarkersChanged } from "../lib/study";
-import { ALWAYS_ON_CHANGED_EVENT, TRAY_ALWAYS_ON_EVENT, alwaysOnApi, onEvent } from "../lib/today";
+import { ALWAYS_ON_CHANGED_EVENT, ALWAYS_ON_LEVEL_EVENT, TRAY_ALWAYS_ON_EVENT, alwaysOnApi, onEvent } from "../lib/today";
 import { ALWAYS_ON_NOTICE, alwaysOnError, alwaysOnLine, type AlwaysOnView } from "../lib/todayLogic";
 import "./TodayCard.css";
 
@@ -52,11 +52,14 @@ function useHeard(listening: boolean) {
             setLevel(0);
             return;
         }
+        // The microphone's level (always_on_level, about 10 times a second)
+        const offLevel = onEvent<{ level: number }>(ALWAYS_ON_LEVEL_EVENT, (p) => {
+            const l = Number(p?.level);
+            setLevel(Number.isFinite(l) ? Math.max(0, Math.min(1, l)) : 0);
+        });
         const off = onEvent<TranscriptEvent>("live_transcript", (p) => {
             const text = p.text?.trim();
             if (!text) return;
-            // Speech moves the meter; it falls back while nobody speaks
-            setLevel(Math.min(1, 0.35 + text.split(/\s+/).length / 30));
             const at = p.start && p.start > 1e9 ? new Date(p.start * 1000) : new Date();
             const key = p.utterance_id ?? null;
             setLines((prev) => {
@@ -73,10 +76,9 @@ function useHeard(listening: boolean) {
                 return [...rest, line].slice(-40);
             });
         });
-        const decay = window.setInterval(() => setLevel((l) => (l < 0.05 ? 0 : l * 0.7)), 400);
         return () => {
             off();
-            window.clearInterval(decay);
+            offLevel();
         };
     }, [listening]);
     return { lines, level, clear: () => setLines([]) };

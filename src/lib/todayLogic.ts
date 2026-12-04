@@ -51,6 +51,8 @@ export interface TodayView {
     people?: Record<string, Attendee[]>;
     /** Today syncs with an iPhone (E2): Record on offers the other devices */
     paired?: boolean;
+    /** Items whose Meeting window wasn't found, so the whole screen was used */
+    window_not_found?: string[];
 }
 
 /** A standing rule (`autorecord::Rule`). */
@@ -136,6 +138,8 @@ export const DEFAULT_RECORDING_NOTICE = "This meeting is recorded and transcribe
 export const MAX_RECORDING_NOTICE = 280;
 export const YOUR_DAY_REMOVED = "Your day was removed because a recording changed. Make again.";
 export const SCREENS_OFF = "Screens are off: Screen Recording isn't allowed";
+/** §11: Meeting window wasn't found in 2 minutes (or went away), so the whole screen was captured */
+export const WINDOW_NOT_FOUND = "Meeting window not found, used the whole screen";
 
 /** Why an item is ticked (or not). */
 export function whyLabel(why: Why): string {

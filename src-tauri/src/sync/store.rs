@@ -1418,6 +1418,7 @@ async fn apply_gone(pool: &Pool<Sqlite>, env: &RedactionEnv, peer: &str, g: &p::
 pub async fn delete_recording(pool: &Pool<Sqlite>, env: &RedactionEnv, id: &str) -> Result<(), String> {
     let db = crate::database::DatabaseManager::from_pool(pool.clone());
     db.delete_meeting(id).await.map_err(err("Couldn't delete the recording"))?;
+    crate::always_on::live::forget(id);
     for d in crate::commands::meeting_file_dirs(&env.app_data_dir, &env.cache_dir, id).iter().filter(|d| d.exists()) {
         if let Err(e) = std::fs::remove_dir_all(d) {
             log::warn!("Sync: could not remove a deleted recording's folder: {}", e);

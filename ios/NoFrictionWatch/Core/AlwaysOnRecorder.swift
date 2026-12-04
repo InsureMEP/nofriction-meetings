@@ -24,6 +24,9 @@ final class AlwaysOnRecorder {
     private(set) var notice: String?
     /// The latest mark, for its brief confirmation
     private(set) var lastMark: WatchMarker?
+    /// Listening with the Discreet display (§8.1: Discreet works as it does
+    /// for recordings; the remembered Discreet choice at the start)
+    private(set) var discreet = false
 
     private let store: WatchRecordingStore
     private let queue: WatchTransferQueue
@@ -68,11 +71,12 @@ final class AlwaysOnRecorder {
 
     /// Turn on (in the foreground only). False with `notice` saying why not.
     @discardableResult
-    func start() async -> Bool {
+    func start(discreet: Bool = DiscreetSetting.isOn()) async -> Bool {
         guard !machine.isListening, !starting else { return machine.isListening }
         starting = true
         defer { starting = false }
         notice = nil
+        self.discreet = discreet
         let now = clock()
         if (try? QuietHours.contains(quietHours(), now: now, timeZone: timeZone())) == true {
             notice = "It's quiet hours. Always on doesn't listen until they're over."
@@ -85,7 +89,7 @@ final class AlwaysOnRecorder {
         }
         guard await AVAudioApplication.requestRecordPermission() else {
             notice = "Microphone access is off. Turn it on in the Watch app on your iPhone → Privacy → Microphone."
-            WatchHaptics.play(.failure, discreet: false)
+            WatchHaptics.play(.failure, discreet: discreet)
             return false
         }
         let session = UUID()
@@ -118,14 +122,14 @@ final class AlwaysOnRecorder {
             try? AVAudioSession.sharedInstance().setActive(false)
             machine.reset()
             notice = "Always on couldn't start. \(error.localizedDescription)"
-            WatchHaptics.play(.failure, discreet: false)
+            WatchHaptics.play(.failure, discreet: discreet)
             return false
         }
         WKInterfaceDevice.current().isBatteryMonitoringEnabled = true
         observe()
         startTicking()
         lastMark = nil
-        WatchHaptics.play(.start, discreet: false)
+        WatchHaptics.play(.start, discreet: discreet)
         onChange?()
         return true
     }
@@ -155,16 +159,17 @@ final class AlwaysOnRecorder {
         lastMark = nil
         if reason == .user {
             notice = nil
-            WatchHaptics.play(.stop, discreet: false)
+            WatchHaptics.play(.stop, discreet: discreet)
         } else {
             notice = reason.message
-            WatchHaptics.play(.interrupted, discreet: false)
+            WatchHaptics.play(.interrupted, discreet: discreet)
             AlwaysOnNotifier.stopped(reason)
             if reason == .quietHours, let end = QuietHours.nextEnd(quietHours(), after: now, timeZone: timeZone()) {
                 AlwaysOnNotifier.quietHoursOver(at: end)
             }
         }
         machine.reset()
+        discreet = false
         onChange?()
     }
 
@@ -183,7 +188,7 @@ final class AlwaysOnRecorder {
     func mark(_ kind: MarkerKind = .default) -> WatchMarker? {
         guard let marker = machine.mark(kind, at: clock()) else { return nil }
         lastMark = marker
-        WatchHaptics.play(.mark, discreet: false)
+        WatchHaptics.play(.mark, discreet: discreet)
         return marker
     }
 

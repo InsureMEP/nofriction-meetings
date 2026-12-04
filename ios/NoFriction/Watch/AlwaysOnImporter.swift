@@ -85,10 +85,16 @@ final class AlwaysOnImporter {
         var nextSeq = 0
         var parts: [Int: PartRecord] = [:]
         var open: OpenConversation?
+        /// The duplicate filter's previous line. Transcript text: kept in
+        /// memory only, never in the state file (Delete and Strike can't reach it).
         var lastKeptText: String?
         /// Meetings whose join failed: their parts are kept and joined again
         var held: [UUID: [Int]] = [:]
         var ended = false
+
+        enum CodingKeys: String, CodingKey {
+            case nextSeq, parts, open, held, ended
+        }
     }
 
     struct Saved: Codable, Equatable {
@@ -144,6 +150,8 @@ final class AlwaysOnImporter {
     }
 
     private var transcriber: FileTranscriber?
+    /// `SessionState.lastKeptText` per session, in memory only
+    private var lastKept: [UUID: String] = [:]
 
     private func pass() async {
         var saved = load()
@@ -162,6 +170,8 @@ final class AlwaysOnImporter {
                 continue
             }
             var state = saved.sessions[session] ?? SessionState()
+            state.lastKeptText = lastKept[session]
+            defer { lastKept[session] = state.ended ? nil : state.lastKeptText }
             let byseq = Dictionary((staged[session] ?? []).map { ($0.metadata.part, $0) }, uniquingKeysWith: { a, _ in a })
             // A part delivered again after it was done
             for (seq, _) in byseq where seq < state.nextSeq { env.inbox.removePart(session, part: seq) }
