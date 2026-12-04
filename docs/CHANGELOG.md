@@ -11,6 +11,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 On `main`, not in a build yet.
 
+### Added
+- **Today (Mac, iPhone, iPad, Apple Watch).** Once a day, the first time
+  noFriction runs or comes to the front, it reads your calendar and lists
+  the day's meetings. Meetings like ones you recorded before, meetings
+  with a call link and meetings matched by your rules come ticked; untick
+  any you don't want. Ticked meetings record by themselves when they
+  start and stop when they're over (at the latest 30 minutes after the
+  event ends). Each meeting has **Record on** (which device) and
+  **Screens** (None, Whole screen or Meeting window on the Mac;
+  screenshots only). Off until you turn on **Plan today from my
+  calendar**. On iPhone and iPad a meeting starts by itself while the app
+  is open or Always on is running, and otherwise takes one tap; on the
+  watch it takes one tap unless Always on is running.
+- **Always on (Mac, iPhone, iPad, Apple Watch).** The microphone stays on
+  in the background and what's said is transcribed as it's said (on the
+  watch, by the iPhone a few minutes behind), saved as Personal
+  recordings in an **Always on** notebook, one per conversation. A
+  meeting recording takes the microphone and Always on resumes after it.
+  Always on audio is kept 7 days, then only the transcript; **Keep Always
+  on for** sets how long transcripts are kept.
+- **Rules and quiet hours.** Always or never record a series, a person or
+  meetings with a call link. Quiet hours pause Always on.
+- **Open at login (Mac)**, off unless you turn it on.
+- **Copy recording notice** puts your "I'm recording" text on the
+  clipboard. Every automatic start says "Tell people you're recording."
+- **Live Activity and Control Center controls (iPhone and iPad)** for
+  Record and Always on, and a **watch complication** for Always on.
+- **Your day (Pro).** End-of-day notes from the day's recordings.
+- **Today on both devices (Pro, part of Sync).** The day's plan syncs
+  between Mac and iPhone so only one device records each meeting.
+
 ## [Mac 4.2.0 (51) · iPhone and iPad 2.1.0 (16)] - 2026-11-24
 
 Storage on both apps (docs/STORAGE.md). Built from `main` (`9a799e7`),
