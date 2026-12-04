@@ -800,6 +800,116 @@ pub fn advance(from: ItemState, to: ItemState) -> Result<ItemState, IllegalMove>
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+// Today across devices (§9): the sync merge, pure (SyncMerge.swift twins it)
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// Plan items older than this many days are deleted on both devices.
+pub const SYNC_KEEP_DAYS: i64 = 30;
+
+/// Can `to` be reached from `from` by legal moves ([`advance`])?
+pub fn reachable(from: ItemState, to: ItemState) -> bool {
+    let mut seen = vec![from];
+    let mut next = vec![from];
+    while let Some(s) = next.pop() {
+        for t in [
+            ItemState::Planned,
+            ItemState::Recording,
+            ItemState::Recorded,
+            ItemState::Missed,
+            ItemState::Canceled,
+        ] {
+            if advance(s, t).is_ok() && !seen.contains(&t) {
+                if t == to {
+                    return true;
+                }
+                seen.push(t);
+                next.push(t);
+            }
+        }
+    }
+    false
+}
+
+/// The state two copies of an item end with: only forward. A state the
+/// other can't reach from is kept whatever `mod` says; Recorded beats
+/// Missed; when each can reach the other (planned and canceled), the newer
+/// copy (`incoming_newer`) decides.
+pub fn merge_state(local: ItemState, incoming: ItemState, incoming_newer: bool) -> ItemState {
+    use ItemState::*;
+    if local == incoming {
+        return local;
+    }
+    // A recording exists: Recorded beats Missed whichever is newer
+    if matches!((local, incoming), (Recorded, Missed) | (Missed, Recorded)) {
+        return Recorded;
+    }
+    match (reachable(local, incoming), reachable(incoming, local)) {
+        (true, false) => incoming,
+        (false, true) => local,
+        _ if incoming_newer => incoming,
+        _ => local,
+    }
+}
+
+/// Merge a peer's copy of an item into this device's: last writer wins by
+/// `modified_at` (`incoming_wins_tie`: the iPhone's copy wins a tie, so the
+/// Mac passes true and the iPhone false); `state` only moves forward. The
+/// id and the calendar event id stay this device's; a recording link is
+/// never lost.
+pub fn merge_synced(local: &PlanItem, incoming: &PlanItem, incoming_wins_tie: bool) -> PlanItem {
+    let newer = incoming.modified_at > local.modified_at
+        || (incoming.modified_at == local.modified_at && incoming_wins_tie);
+    let mut out = if newer {
+        incoming.clone()
+    } else {
+        local.clone()
+    };
+    out.id = local.id.clone();
+    out.sync_id = local.sync_id.clone();
+    out.event_id = local.event_id.clone();
+    out.state = merge_state(local.state, incoming.state, newer);
+    out.reason = if out.state == incoming.state && out.state != local.state {
+        incoming.reason
+    } else if out.state == local.state && out.state != incoming.state {
+        local.reason
+    } else if newer {
+        incoming.reason
+    } else {
+        local.reason
+    };
+    out.meeting_id = incoming
+        .meeting_id
+        .clone()
+        .or_else(|| local.meeting_id.clone());
+    out.modified_at = local.modified_at.max(incoming.modified_at);
+    out
+}
+
+/// Two items for one meeting (`day` + `event_key`, different sync ids; both
+/// devices planned before they synced): true if `a` is kept and `b` becomes
+/// a gone. The one the owner set by hand, else the later `modified_at`, else
+/// the smaller sync id (so both devices pick the same one).
+pub fn keeps_first(a: &PlanItem, b: &PlanItem) -> bool {
+    if a.user_set != b.user_set {
+        return a.user_set;
+    }
+    if a.modified_at != b.modified_at {
+        return a.modified_at > b.modified_at;
+    }
+    a.sync_id <= b.sync_id
+}
+
+/// The first day kept (`YYYY-MM-DD`): days before it are pruned.
+pub fn keep_from_day(today: &str) -> Option<String> {
+    let d = chrono::NaiveDate::parse_from_str(today, "%Y-%m-%d").ok()?;
+    Some(
+        (d - Duration::days(SYNC_KEEP_DAYS))
+            .format("%Y-%m-%d")
+            .to_string(),
+    )
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 // Errors (§11: typed, Display = the wire code)
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -919,16 +1029,16 @@ pub mod store {
         t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
     }
 
-    fn parse_ts(s: &str) -> DateTime<Utc> {
+    pub(crate) fn parse_ts(s: &str) -> DateTime<Utc> {
         DateTime::parse_from_rfc3339(s)
             .map(|d| d.with_timezone(&Utc))
             .unwrap_or_else(|_| Utc::now())
     }
 
-    const ITEM_COLUMNS: &str = "id, sync_id, day, event_key, event_id, title, start_at, end_at, meeting_url, record, \
+    pub(crate) const ITEM_COLUMNS: &str = "id, sync_id, day, event_key, event_id, title, start_at, end_at, meeting_url, record, \
         record_on, screens, why, user_set, recording_kind, notebook, state, reason, meeting_id, modified_at";
 
-    fn item_from_row(r: &sqlx::sqlite::SqliteRow) -> PlanItem {
+    pub(crate) fn item_from_row(r: &sqlx::sqlite::SqliteRow) -> PlanItem {
         PlanItem {
             id: r.get("id"),
             sync_id: r.get("sync_id"),
@@ -1078,7 +1188,7 @@ pub mod store {
             .collect())
     }
 
-    fn bind_item<'q>(
+    pub(crate) fn bind_item<'q>(
         q: sqlx::query::Query<'q, Sqlite, sqlx::sqlite::SqliteArguments<'q>>,
         it: &'q PlanItem,
     ) -> sqlx::query::Query<'q, Sqlite, sqlx::sqlite::SqliteArguments<'q>> {
@@ -1263,6 +1373,18 @@ pub mod store {
         Ok(())
     }
 
+    /// Delete the plan items of days before `keep_from` (`YYYY-MM-DD`), on
+    /// both devices (§9: each delete travels as a `gone`). Rules stay.
+    pub async fn prune_before(pool: &Pool<Sqlite>, keep_from: &str) -> Result<u64, sqlx::Error> {
+        Ok(
+            sqlx::query("DELETE FROM autorecord_plan_items WHERE day < ?")
+                .bind(keep_from)
+                .execute(pool)
+                .await?
+                .rows_affected(),
+        )
+    }
+
     /// Today owns this event on this device: it is ticked and not done yet
     /// (Up next doesn't suggest it, §6.4).
     pub async fn ticked_for_device(
@@ -1325,6 +1447,11 @@ pub mod live {
             &self,
             now_local: DateTime<FixedOffset>,
         ) -> (DateTime<FixedOffset>, DateTime<FixedOffset>);
+        /// Today syncs with a paired iPhone (E2: sync on, Pro, a device that
+        /// syncs Today): Record on offers the other devices
+        async fn paired(&self) -> bool {
+            false
+        }
     }
 
     /// What the monitor remembers between ticks.
@@ -1422,8 +1549,7 @@ pub mod live {
             day_end,
             now,
             device: RecordOn::Mac,
-            // Record on other devices comes with Today sync (FEAT-005)
-            paired: false,
+            paired: host.paired().await,
             screens_link: screens_setting(
                 host.setting(SCREENS_LINK_SETTING).await,
                 Screens::Window,
@@ -1443,6 +1569,18 @@ pub mod live {
         }
         if let Err(e) = host.set_setting(LAST_PLAN_DAY_SETTING, &day).await {
             log::error!("Today: couldn't save the plan day: {}", e);
+        }
+        // Days older than 30 go, on both devices (§9)
+        if let Some(keep_from) = keep_from_day(&day) {
+            match store::prune_before(pool, &keep_from).await {
+                Ok(0) => {}
+                Ok(n) => log::info!(
+                    "Today: removed {} plan items older than {} days",
+                    n,
+                    SYNC_KEEP_DAYS
+                ),
+                Err(e) => log::warn!("Today: couldn't remove old plan items: {}", e),
+            }
         }
         *mon.last_failure.lock() = None;
         *mon.last_plan.lock() = Some((day.clone(), outcome.more, events));
@@ -1787,6 +1925,9 @@ pub mod live {
             now_local: DateTime<FixedOffset>,
         ) -> (DateTime<FixedOffset>, DateTime<FixedOffset>) {
             local_day_bounds(now_local)
+        }
+        async fn paired(&self) -> bool {
+            crate::sync::today_paired(self.pool()).await
         }
     }
 

@@ -45,8 +45,9 @@ struct NoFrictionApp: App {
         session.screenCapture = screenCapture
         let redactions = RedactionCenter()
         _redactions = State(initialValue: redactions)
-        _sync = State(initialValue: SyncCenter(context: container.mainContext, isPro: { [weak store] in store?.isPro ?? false },
-                                               redactions: redactions, screenCapture: screenCapture))
+        let sync = SyncCenter(context: container.mainContext, isPro: { [weak store] in store?.isPro ?? false },
+                              redactions: redactions, screenCapture: screenCapture)
+        _sync = State(initialValue: sync)
         _store = State(initialValue: store)
         _screenCapture = State(initialValue: screenCapture)
         _session = State(initialValue: session)
@@ -56,7 +57,9 @@ struct NoFrictionApp: App {
         // a control or a notification can start it with no UI yet.
         session.attach(container.mainContext)
         let alwaysOn = AlwaysOnController(context: container.mainContext)
-        let today = TodayStore(context: container.mainContext)
+        let today = TodayStore(context: container.mainContext, env: .live(isPro: { [weak store] in store?.isPro ?? false }))
+        // Plan items and rules from the Mac (Today sync, E2)
+        sync.afterSync = { [weak today] in today?.syncedChanges() }
         let scheduler = TodayScheduler(store: today, env: .live(session: session, alwaysOn: alwaysOn))
         session.alwaysOn = alwaysOn
         alwaysOn.recordingIsActive = { [weak session] in session?.isActive ?? false }

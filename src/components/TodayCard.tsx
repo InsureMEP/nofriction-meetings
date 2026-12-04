@@ -14,7 +14,9 @@ import { RECORDING_KINDS, parseKind } from "../lib/recordingKind";
 import { openRecording, openSettings } from "../lib/navigation";
 import { TODAY_CHANGED_EVENT, onEvent, todayApi, type ItemPatch } from "../lib/today";
 import {
+    RECORD_ON_CHOICES,
     SCREENS_CHOICES,
+    recordsOnLabel,
     SCREENS_OFF,
     moreLine,
     seriesValue,
@@ -114,6 +116,7 @@ function applyPatch(i: PlanItem, p: ItemPatch): PlanItem {
     return {
         ...i,
         record: p.record ?? i.record,
+        record_on: p.record_on ?? i.record_on,
         screens: p.screens ?? i.screens,
         recording_kind: p.kind ?? i.recording_kind,
         notebook: p.notebook === undefined ? i.notebook : p.notebook || null,
@@ -242,6 +245,7 @@ export function TodayCard({ screensAllowed = null }: TodayCardProps) {
                                 }
                             }}
                             screensAllowed={screensAllowed}
+                            paired={!!view.paired}
                         />
                     ))}
                 </ul>
@@ -302,13 +306,15 @@ interface TodayRowProps {
     onPatch: (p: Parameters<typeof todayApi.setItem>[1]) => void;
     onRule: (rule: RuleInput) => Promise<boolean>;
     screensAllowed: boolean | null;
+    /** Today syncs with an iPhone: Record on is shown */
+    paired: boolean;
 }
 
-function TodayRow({ item, items, people, open, onToggleOpen, onPatch, onRule, screensAllowed }: TodayRowProps) {
+function TodayRow({ item, items, people, open, onToggleOpen, onPatch, onRule, screensAllowed, paired }: TodayRowProps) {
     const planned = item.state === "planned";
     const state = stateLabel(item, items);
     const why = planned ? whyLabel(item.why) : "";
-    const sub = [why, state].filter(Boolean).join(" · ");
+    const sub = [why, recordsOnLabel(item), state].filter(Boolean).join(" · ");
     const panelId = `tday-item-${item.id}`;
     return (
         <li className={`tday__item is-${item.state}${open ? " is-open" : ""}`}>
@@ -333,7 +339,7 @@ function TodayRow({ item, items, people, open, onToggleOpen, onPatch, onRule, sc
             </div>
             {open && (
                 <div className="tday__panel" id={panelId}>
-                    <ItemPanel item={item} people={people} onPatch={onPatch} onRule={onRule} screensAllowed={screensAllowed} />
+                    <ItemPanel item={item} people={people} onPatch={onPatch} onRule={onRule} screensAllowed={screensAllowed} paired={paired} />
                 </div>
             )}
         </li>
@@ -355,12 +361,14 @@ function ItemPanel({
     onPatch,
     onRule,
     screensAllowed,
+    paired,
 }: {
     item: PlanItem;
     people: { email: string; name: string | null }[];
     onPatch: TodayRowProps["onPatch"];
     onRule: TodayRowProps["onRule"];
     screensAllowed: boolean | null;
+    paired: boolean;
 }) {
     const planned = item.state === "planned";
     // While it records only the type and notebook still change
@@ -377,6 +385,27 @@ function ItemPanel({
 
     return (
         <>
+            {/* Only the device named records it (§5.4); without sync it's this Mac */}
+            {(paired || item.record_on !== "mac") && (
+                <Field label="Record on">
+                    <div className="tday-seg" role="radiogroup" aria-label="Record on">
+                        {RECORD_ON_CHOICES.map((c) => (
+                            <button
+                                key={c.value}
+                                type="button"
+                                role="radio"
+                                aria-checked={item.record_on === c.value}
+                                className={`tday-seg__opt${item.record_on === c.value ? " is-on" : ""}`}
+                                disabled={!planned || (!paired && c.value !== "mac")}
+                                onClick={() => onPatch({ record_on: c.value })}
+                            >
+                                {c.label}
+                            </button>
+                        ))}
+                    </div>
+                </Field>
+            )}
+            {item.record_on === "mac" && (
             <Field label="Screens">
                 <div className="tday-seg" role="radiogroup" aria-label="Screens">
                     {SCREENS_CHOICES.map((c) => (
@@ -394,7 +423,8 @@ function ItemPanel({
                     ))}
                 </div>
             </Field>
-            {item.screens !== "none" && screensAllowed === false && <p className="tday__note">{SCREENS_OFF}. It records audio only.</p>}
+            )}
+            {item.record_on === "mac" && item.screens !== "none" && screensAllowed === false && <p className="tday__note">{SCREENS_OFF}. It records audio only.</p>}
             <Field label="Type">
                 <select
                     className="tday-select"

@@ -172,7 +172,7 @@ impl Server {
                 sum.paired = true;
                 Ok(sum)
             }
-            Msg::Hello { device_id, nonce } => {
+            Msg::Hello { device_id, nonce, caps } => {
                 let device_id = p::wire_id(&device_id).ok_or_else(|| SessionError::new(codes::PROTOCOL, "bad device id"))?;
                 let nonce_p = p::unb64(&nonce).filter(|n| n.len() == 32).ok_or_else(|| SessionError::new(codes::PROTOCOL, "bad nonce"))?;
                 let secret = match (store::device_known(&self.pool, &device_id).await, pairing::load_secret(&device_id)) {
@@ -194,10 +194,23 @@ impl Server {
                 if !ok {
                     return Err(SessionError::new(codes::BAD_PROOF, "Authentication failed. Pair again."));
                 }
-                send(s, &Msg::Welcome { device_id: self.mac_id.clone(), name: self.mac_name.clone() }).await?;
+                send(
+                    s,
+                    &Msg::Welcome { device_id: self.mac_id.clone(), name: self.mac_name.clone(), caps: vec![p::CAP_TODAY.to_string()] },
+                )
+                .await?;
                 sum.device_id = Some(device_id.clone());
                 let token_key = p::token_key(&secret);
-                let result = self.sync_loop(s, &device_id, &token_key, &mut sum).await;
+                // Today's items go only to a device that syncs them; the
+                // first time, all of them (it skipped them until now)
+                let today = if !caps.iter().any(|c| c == p::CAP_TODAY) {
+                    store::TodayOut::Skip
+                } else if store::today_peer(&self.pool, &device_id).await {
+                    store::TodayOut::Changes
+                } else {
+                    store::TodayOut::All
+                };
+                let result = self.sync_loop(s, &device_id, &token_key, today, &mut sum).await;
                 match &result {
                     Ok(()) => store::mark_synced(&self.pool, &device_id, None).await,
                     Err(e) => store::mark_synced(&self.pool, &device_id, Some(&e.message)).await,
@@ -262,6 +275,7 @@ impl Server {
         s: &mut S,
         device: &str,
         token_key: &[u8],
+        today: store::TodayOut,
         sum: &mut SessionSummary,
     ) -> Result<(), SessionError> {
         let mut retry: Vec<String> = Vec::new();
@@ -298,7 +312,7 @@ impl Server {
                     }
                 }
                 Msg::Pull { since } => {
-                    let (items, upto) = store::collect(&self.pool, device, since.max(0), token_key)
+                    let (items, upto) = store::collect_for(&self.pool, device, since.max(0), token_key, today)
                         .await
                         .map_err(|e| SessionError::new(codes::PROTOCOL, e))?;
                     sum.sent += items.len();
@@ -323,7 +337,12 @@ impl Server {
                     }
                     send(s, &Msg::BlobsEnd { missing }).await?;
                 }
-                Msg::Done {} => return Ok(()),
+                Msg::Done {} => {
+                    if today != store::TodayOut::Skip {
+                        store::set_today_peer(&self.pool, device).await;
+                    }
+                    return Ok(());
+                }
                 Msg::Error { code, message } => {
                     return Err(SessionError::new(codes::PROTOCOL, format!("device reported {}: {}", code, message)))
                 }

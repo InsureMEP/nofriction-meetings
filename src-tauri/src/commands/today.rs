@@ -34,6 +34,8 @@ pub struct TodayView {
     /// The other attendees of each item's event, by item id (the item's
     /// "Always record meetings with <name>"), from the day's last read
     pub people: std::collections::BTreeMap<String, Vec<crate::autorecord::Attendee>>,
+    /// Today syncs with an iPhone (E2): Record on offers the other devices
+    pub paired: bool,
 }
 
 /// Each item's attendees, matched by the event's identifier.
@@ -65,6 +67,7 @@ async fn view(host: &dyn live::Host, error: Option<String>) -> Result<TodayView,
     let items = store::load_day(host.pool(), &day).await?;
     let people = people_of(&items, &live::MONITOR.events(&day).unwrap_or_default());
     Ok(TodayView {
+        paired: host.paired().await,
         enabled: live::enabled(host).await,
         items,
         more: live::MONITOR.more(&day),
@@ -93,8 +96,8 @@ impl Patch {
     }
 }
 
-/// Check a patch (§12). On the Mac, Record on is This Mac until Today
-/// syncs with the iPhone, and Screens is None, Whole screen or Meeting window.
+/// Check a patch (§12). Screens is None, Whole screen or Meeting window;
+/// another device in Record on is checked by [`record_on_allowed`].
 pub fn parse_patch(v: &Value) -> Result<Patch, TodayError> {
     let obj = v.as_object().ok_or(TodayError::Invalid("patch"))?;
     let field = |k: &str| obj.get(k).filter(|v| !v.is_null());
@@ -107,10 +110,6 @@ pub fn parse_patch(v: &Value) -> Result<Patch, TodayError> {
             .as_str()
             .and_then(RecordOn::parse)
             .ok_or(TodayError::Invalid("record_on"))?;
-        // Another device's Record on comes with Today sync (paired, Pro)
-        if on != RecordOn::Mac {
-            return Err(TodayError::Invalid("record_on"));
-        }
         p.record_on = Some(on);
     }
     if let Some(s) = field("screens") {
@@ -183,6 +182,35 @@ pub async fn set_item(
     Ok(it)
 }
 
+/// Record on another device needs Today sync (§5.4, §10.2): Pro (the Sync
+/// gate, enforced in the App Store build) and a paired iPhone that syncs
+/// Today. This Mac is always allowed.
+pub fn record_on_allowed(
+    on: RecordOn,
+    pro: Result<(), crate::entitlement::ProRequired>,
+    paired: bool,
+) -> Result<(), String> {
+    if on == RecordOn::Mac {
+        return Ok(());
+    }
+    pro.map_err(|e| e.to_string())?;
+    if !paired {
+        return Err(TodayError::Invalid("record_on").to_string());
+    }
+    Ok(())
+}
+
+async fn check_record_on(host: &dyn live::Host, on: Option<RecordOn>) -> Result<(), String> {
+    match on {
+        None | Some(RecordOn::Mac) => Ok(()),
+        Some(on) => {
+            let pro =
+                crate::entitlement::require_pro_feature(crate::entitlement::ProFeature::Sync).await;
+            record_on_allowed(on, pro, host.paired().await)
+        }
+    }
+}
+
 // ─── The setting and its notice ─────────────────────────────────────────────
 
 /// Turning Today on needs the notice accepted now or before (§5.6, §12).
@@ -209,11 +237,13 @@ fn external_of(event_key: &str) -> Option<&str> {
 
 /// Check and build a rule (§12): a series of today's plan, an attendee of
 /// today's plan, or "meetings with a call link". At most 200.
+/// `other_devices`: Record on may name the iPhone or the watch (Today sync).
 pub async fn add_rule(
     pool: &Pool<Sqlite>,
     items: &[PlanItem],
     events: &[PlanEvent],
     input: &Value,
+    other_devices: bool,
     now: DateTime<Utc>,
 ) -> Result<Rule, TodayError> {
     let bad = TodayError::Invalid("rule");
@@ -227,7 +257,7 @@ pub async fn add_rule(
     let record_on = match text("record_on").or_else(|| text("recordOn")) {
         None => RecordOn::Mac,
         Some(s) => RecordOn::parse(s)
-            .filter(|o| *o == RecordOn::Mac)
+            .filter(|o| *o == RecordOn::Mac || other_devices)
             .ok_or(bad.clone())?,
     };
     let screens_in = match text("screens") {
@@ -341,6 +371,7 @@ pub async fn today_refresh(app: AppHandle) -> Result<TodayView, String> {
 pub async fn today_set_item(app: AppHandle, id: String, patch: Value) -> Result<PlanItem, String> {
     let host = host(&app).map_err(|e| e.to_string())?;
     let patch = parse_patch(&patch).map_err(|e| e.to_string())?;
+    check_record_on(&host, patch.record_on).await?;
     let day = crate::autorecord::local_day(now_local());
     let it = set_item(host.pool(), &day, id.trim(), &patch, Utc::now())
         .await
@@ -422,7 +453,13 @@ pub async fn today_rule_add(app: AppHandle, rule: Value) -> Result<Rule, String>
         }
         None => Vec::new(),
     };
-    let added = add_rule(host.pool(), &items, &events, &rule, Utc::now())
+    let record_on = rule
+        .get("record_on")
+        .or_else(|| rule.get("recordOn"))
+        .and_then(|v| v.as_str())
+        .and_then(|s| RecordOn::parse(s.trim()));
+    check_record_on(&host, record_on).await?;
+    let added = add_rule(host.pool(), &items, &events, &rule, true, Utc::now())
         .await
         .map_err(|e| e.to_string())?;
     log::info!(
@@ -519,9 +556,11 @@ mod tests {
             Some(RecordOn::Mac)
         );
         assert_eq!(
-            parse_patch(&json!({"record_on": "iphone"})),
-            Err(TodayError::Invalid("record_on")),
-            "needs Today sync"
+            parse_patch(&json!({"record_on": "iphone"}))
+                .unwrap()
+                .record_on,
+            Some(RecordOn::Iphone),
+            "checked by record_on_allowed"
         );
         assert_eq!(
             parse_patch(&json!({"record_on": "tv"})),
@@ -568,6 +607,25 @@ mod tests {
         );
         assert_eq!(parse_patch(&json!([1])), Err(TodayError::Invalid("patch")));
         assert_eq!(TodayError::Invalid("record").to_string(), "INVALID: record");
+    }
+
+    #[test]
+    fn another_device_needs_today_sync() {
+        use crate::entitlement::{ProFeature, ProRequired};
+        let no_pro = || Err(ProRequired(ProFeature::Sync));
+        assert_eq!(record_on_allowed(RecordOn::Mac, no_pro(), false), Ok(()));
+        // Not paired (or the iPhone doesn't sync Today)
+        assert_eq!(
+            record_on_allowed(RecordOn::Iphone, Ok(()), false),
+            Err("INVALID: record_on".to_string())
+        );
+        assert_eq!(record_on_allowed(RecordOn::Iphone, Ok(()), true), Ok(()));
+        assert_eq!(record_on_allowed(RecordOn::Watch, Ok(()), true), Ok(()));
+        // The App Store build without Pro: the paywall's code, paired or not
+        for paired in [false, true] {
+            let e = record_on_allowed(RecordOn::Iphone, no_pro(), paired).unwrap_err();
+            assert!(e.starts_with("PRO_REQUIRED:sync:"), "{}", e);
+        }
     }
 
     #[test]
@@ -723,6 +781,7 @@ mod tests {
             &items,
             &events,
             &json!({"kind": "series", "value": "EXT-a", "action": "always"}),
+            false,
             now,
         )
         .await
@@ -736,6 +795,7 @@ mod tests {
             &items,
             &events,
             &json!({"kind": "series", "value": "EV-a", "action": "never"}),
+            false,
             now,
         )
         .await
@@ -746,6 +806,7 @@ mod tests {
             &items,
             &events,
             &json!({"kind": "person", "value": " Dana@ACME.com ", "action": "always"}),
+            false,
             now,
         )
         .await
@@ -759,6 +820,7 @@ mod tests {
             &items,
             &events,
             &json!({"kind": "call_link", "value": "", "action": "always"}),
+            false,
             now,
         )
         .await
@@ -769,10 +831,23 @@ mod tests {
             &items,
             &events,
             &json!({"kind": "call_link", "action": "never"}),
+            false,
             now,
         )
         .await
         .unwrap();
+        // With Today sync a rule may record on the iPhone
+        let r = add_rule(
+            pool,
+            &items,
+            &events,
+            &json!({"kind": "call_link", "action": "always", "record_on": "iphone"}),
+            true,
+            now,
+        )
+        .await
+        .unwrap();
+        assert_eq!(r.record_on, RecordOn::Iphone);
         assert_eq!(store::count_rules(pool).await.unwrap(), 4);
 
         for input in [
@@ -788,7 +863,9 @@ mod tests {
             json!({"kind": "call_link", "action": "always", "screens": "ask"}),
         ] {
             assert_eq!(
-                add_rule(pool, &items, &events, &input, now).await.err(),
+                add_rule(pool, &items, &events, &input, false, now)
+                    .await
+                    .err(),
                 Some(TodayError::Invalid("rule")),
                 "{}",
                 input
@@ -813,7 +890,9 @@ mod tests {
         assert_eq!(store::count_rules(pool).await.unwrap(), 200);
         let more = json!({"kind": "series", "value": "EXT-a", "action": "never"});
         assert!(
-            add_rule(pool, &items, &events, &more, now).await.is_ok(),
+            add_rule(pool, &items, &events, &more, false, now)
+                .await
+                .is_ok(),
             "changing a rule at the limit is fine"
         );
         let new_items = vec![item("z", ItemState::Planned)];
@@ -822,6 +901,7 @@ mod tests {
             &new_items,
             &events,
             &json!({"kind": "series", "value": "EXT-z", "action": "always"}),
+            false,
             now,
         )
         .await;

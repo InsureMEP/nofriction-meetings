@@ -76,6 +76,7 @@ fn rec_item(id: &str, title: &str, modified: i64) -> p::RecordingItem {
         cal: Some(p::Calendar { event: Some("evt-1".into()), location: Some("Room 4".into()), ..Default::default() }),
         people: vec![p::PersonEntry { email: "ana@example.com".into(), name: Some("Ana".into()), role: "organizer".into() }],
         modified,
+        started_by: None,
     }
 }
 
@@ -767,9 +768,22 @@ async fn pair(l: &Loop, code: &str, device: &str) -> Msg {
 
 /// The phone's side of a session: auth, push removals, pull, push changes.
 async fn phone_session(l: &Loop, device: &str, secret: &[u8], since: i64, removals: Vec<Item>, changes: Vec<Item>) -> Result<(Vec<Item>, i64), Msg> {
+    phone_session_caps(l, device, secret, since, removals, changes, vec![]).await
+}
+
+/// [`phone_session`] from an iPhone that says what it syncs (`caps`)
+async fn phone_session_caps(
+    l: &Loop,
+    device: &str,
+    secret: &[u8],
+    since: i64,
+    removals: Vec<Item>,
+    changes: Vec<Item>,
+    caps: Vec<String>,
+) -> Result<(Vec<Item>, i64), Msg> {
     let mut s = connect(l.port, &l.fingerprint).await.unwrap();
     let nonce_p = [7u8; 32];
-    p::write_msg(&mut s, &Msg::Hello { device_id: device.into(), nonce: p::b64(&nonce_p) }).await.unwrap();
+    p::write_msg(&mut s, &Msg::Hello { device_id: device.into(), nonce: p::b64(&nonce_p), caps }).await.unwrap();
     let (nonce, proof) = match p::read_msg(&mut s).await.unwrap() {
         Msg::Challenge { nonce, proof } => (nonce, proof),
         other => return Err(other),
@@ -895,7 +909,7 @@ async fn loopback_rejects_wrong_code_wrong_secret_wrong_pin_unknown_device_and_n
     assert!(phone_session(&l, &uid(0x82), &[3u8; 32], 0, vec![], vec![]).await.is_err());
     {
         let mut s = connect(l.port, &l.fingerprint).await.unwrap();
-        p::write_msg(&mut s, &Msg::Hello { device_id: uid(0x82), nonce: p::b64(&[1u8; 32]) }).await.unwrap();
+        p::write_msg(&mut s, &Msg::Hello { device_id: uid(0x82), nonce: p::b64(&[1u8; 32]), caps: vec![] }).await.unwrap();
         let Msg::Challenge { .. } = p::read_msg(&mut s).await.unwrap() else { panic!() };
         p::write_msg(&mut s, &Msg::Auth { proof: p::b64(&[0u8; 32]) }).await.unwrap();
         assert!(matches!(p::read_msg(&mut s).await.unwrap(), Msg::Error { code, .. } if code == "bad_proof"));
@@ -934,10 +948,12 @@ fn golden_messages() -> Vec<(&'static str, Msg)> {
     vec![
         ("pair", Msg::Pair { code: "ABCDEFGHJK".into(), device_id: PHONE.into(), name: "Casey's iPhone".into() }),
         ("paired", Msg::Paired { device_id: uid(0xee), name: "Casey's Mac".into(), secret: p::b64(&SECRET) }),
-        ("hello", Msg::Hello { device_id: PHONE.into(), nonce: p::b64(&[1u8; 32]) }),
+        ("hello", Msg::Hello { device_id: PHONE.into(), nonce: p::b64(&[1u8; 32]), caps: vec![] }),
+        ("hello_today", Msg::Hello { device_id: PHONE.into(), nonce: p::b64(&[1u8; 32]), caps: vec![p::CAP_TODAY.into()] }),
         ("challenge", Msg::Challenge { nonce: p::b64(&[2u8; 32]), proof: p::b64(&p::mac_proof(&SECRET, &[1u8; 32], &[2u8; 32])) }),
         ("auth", Msg::Auth { proof: p::b64(&p::phone_proof(&SECRET, &[2u8; 32], &[1u8; 32])) }),
-        ("welcome", Msg::Welcome { device_id: uid(0xee), name: "Casey's Mac".into() }),
+        ("welcome", Msg::Welcome { device_id: uid(0xee), name: "Casey's Mac".into(), caps: vec![] }),
+        ("welcome_today", Msg::Welcome { device_id: uid(0xee), name: "Casey's Mac".into(), caps: vec![p::CAP_TODAY.into()] }),
         ("pull", Msg::Pull { since: 1234 }),
         ("applied", Msg::applied(vec![])),
         ("applied_retry", Msg::applied(vec![REC.into()])),
@@ -982,7 +998,7 @@ fn golden_messages() -> Vec<(&'static str, Msg)> {
                 phase: Phase::Changes,
                 items: vec![
                     Item::Recording(rec_item(REC, "Lecture — \"Cells\" / 1", 1_760_000_999_000)),
-                    Item::Recording(p::RecordingItem { id: uid(0x13), title: "Untitled".into(), started: 1, ended: None, kind: "meeting".into(), notebook: None, planned: None, cal: None, people: vec![], modified: 2 }),
+                    Item::Recording(p::RecordingItem { id: uid(0x13), title: "Untitled".into(), started: 1, ended: None, kind: "meeting".into(), notebook: None, planned: None, cal: None, people: vec![], modified: 2, started_by: None }),
                     Item::Line(p::LineItem { id: uid(0x14), rec: REC.into(), text: "Café ünïcödé 日本語 \"quoted\"\ttab".into(), at: 1_760_000_001_000, dur: Some(2500), speaker: Some("Ana".into()), src: Some("screen".into()) }),
                     Item::Notes(p::NotesItem { rec: REC.into(), md: "**Summary**\nCells divide.\n\n**Action items**\n• Read ch. 4".into(), made: 1_760_000_700_000, stale: true, modified: 1_760_000_700_001 }),
                     Item::Mark(p::MarkItem { id: uid(0x15), rec: REC.into(), at: 1_760_000_100_000, kind: "test".into(), note: Some("on the exam".into()), created: 1_760_000_100_001, modified: 1_760_000_100_002 }),
@@ -993,7 +1009,128 @@ fn golden_messages() -> Vec<(&'static str, Msg)> {
                 upto: Some(77),
             },
         ),
+        (
+            "batch_plan",
+            Msg::Batch {
+                phase: Phase::Changes,
+                items: vec![
+                    Item::Gone(p::GoneItem { entity: "plan".into(), id: uid(0xb2), rec: None }),
+                    Item::Plan(golden_plan()),
+                    Item::Plan(p::PlanSyncItem {
+                        sync_id: uid(0xb3),
+                        day: "2026-12-03".into(),
+                        event_key: "l:EV-42@2026-12-03T21:00Z".into(),
+                        title: "1:1 — \"Dana\"".into(),
+                        start: 1_796_331_600_000,
+                        end: 1_796_333_400_000,
+                        meeting_url: None,
+                        record: false,
+                        record_on: "iphone".into(),
+                        screens: "ask".into(),
+                        why: "declined".into(),
+                        user_set: false,
+                        kind: None,
+                        notebook: None,
+                        state: "missed".into(),
+                        reason: Some("busy_user".into()),
+                        recording: None,
+                        modified: 1_796_300_000_001,
+                    }),
+                ],
+                last: true,
+                upto: Some(120),
+            },
+        ),
+        (
+            "batch_rule",
+            Msg::Batch {
+                phase: Phase::Changes,
+                items: vec![
+                    Item::Gone(p::GoneItem { entity: "rule".into(), id: uid(0xc2), rec: None }),
+                    Item::Rule(p::RuleSyncItem {
+                        sync_id: uid(0xc1),
+                        kind: "series".into(),
+                        value: "EXT-SERIES-1".into(),
+                        label: "Design review".into(),
+                        action: "always".into(),
+                        record_on: "mac".into(),
+                        screens: "window".into(),
+                        modified: 1_796_300_000_100,
+                    }),
+                    Item::Rule(p::RuleSyncItem {
+                        sync_id: uid(0xc3),
+                        kind: "person".into(),
+                        value: "dana@acme.com".into(),
+                        label: "Dana".into(),
+                        action: "never".into(),
+                        record_on: "watch".into(),
+                        screens: "none".into(),
+                        modified: 1_796_300_000_200,
+                    }),
+                    Item::Rule(p::RuleSyncItem {
+                        sync_id: uid(0xc4),
+                        kind: "call_link".into(),
+                        value: "".into(),
+                        label: "Meetings with a call link".into(),
+                        action: "always".into(),
+                        record_on: "iphone".into(),
+                        screens: "ask".into(),
+                        modified: 1_796_300_000_300,
+                    }),
+                ],
+                last: true,
+                upto: Some(121),
+            },
+        ),
+        (
+            "recording_started_by",
+            Msg::Batch {
+                phase: Phase::Changes,
+                items: vec![
+                    Item::Recording(p::RecordingItem { started_by: Some("today".into()), ..rec_item(REC, "Design review", 1_796_330_000_000) }),
+                    Item::Recording(p::RecordingItem {
+                        id: uid(0xa2),
+                        title: "Conversation — Dec 3, 9:14 AM".into(),
+                        started: 1_796_310_840_000,
+                        ended: Some(1_796_311_200_000),
+                        kind: "personal".into(),
+                        notebook: Some("Always on".into()),
+                        planned: None,
+                        cal: None,
+                        people: vec![],
+                        modified: 1_796_311_200_001,
+                        started_by: Some("always_on".into()),
+                    }),
+                ],
+                last: true,
+                upto: Some(122),
+            },
+        ),
     ]
+}
+
+/// The plan item in `batch_plan` (and the round-trip tests)
+fn golden_plan() -> p::PlanSyncItem {
+    p::PlanSyncItem {
+        sync_id: uid(0xb1),
+        day: "2026-12-03".into(),
+        event_key: "x:EXT-SERIES-1@2026-12-03T17:00Z".into(),
+        title: "Design review".into(),
+        start: 1_796_317_200_000,
+        end: 1_796_320_800_000,
+        meeting_url: Some("https://zoom.us/j/123?pwd=a&b=1".into()),
+        record: true,
+        record_on: "mac".into(),
+        screens: "window".into(),
+        why: "call_link".into(),
+        user_set: true,
+        kind: Some("meeting".into()),
+        notebook: Some("Product".into()),
+        state: "recorded".into(),
+        reason: None,
+        recording: Some(REC.into()),
+        modified: 1_796_320_900_000,
+    }
 }
 
 /// Golden files: one canonical message per file, plus hash vectors and the
@@ -1058,7 +1195,7 @@ async fn migration_is_idempotent_and_backfills_old_rows_once() {
     let null_ids: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM transcripts WHERE sync_id IS NULL").fetch_one(f.pool()).await.unwrap();
     assert_eq!(null_ids, 0);
     let r = sqlx::query("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'sync_%'").fetch_one(f.pool()).await.unwrap();
-    assert_eq!(r.get::<i64, _>("n"), 33);
+    assert_eq!(r.get::<i64, _>("n"), 39);
 }
 
 #[tokio::test]
@@ -1246,7 +1383,7 @@ async fn loopback_photos_and_screens_both_ways() {
 
     let mut s = connect(l.port, &l.fingerprint).await.unwrap();
     let nonce_p = [4u8; 32];
-    p::write_msg(&mut s, &Msg::Hello { device_id: device.clone(), nonce: p::b64(&nonce_p) }).await.unwrap();
+    p::write_msg(&mut s, &Msg::Hello { device_id: device.clone(), nonce: p::b64(&nonce_p), caps: vec![] }).await.unwrap();
     let Msg::Challenge { nonce, .. } = p::read_msg(&mut s).await.unwrap() else { panic!() };
     let nonce_m = p::unb64(&nonce).unwrap();
     p::write_msg(&mut s, &Msg::Auth { proof: p::b64(&p::phone_proof(&secret, &nonce_m, &nonce_p)) }).await.unwrap();
@@ -1299,4 +1436,441 @@ async fn loopback_photos_and_screens_both_ways() {
     p::write_msg(&mut s, &Msg::Done {}).await.unwrap();
     let file: String = sqlx::query_scalar("SELECT keyframe_path FROM screen_states WHERE state_id = ?").bind(&ph.id).fetch_one(l.f.pool()).await.unwrap();
     assert_eq!(std::fs::read(file).unwrap(), photo);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Today across devices: plan and rule items (docs/AUTO_RECORDING.md §9)
+// ═══════════════════════════════════════════════════════════════════════════
+
+use crate::autorecord::{self, ItemState, PlanItem, RecordOn, Rule, RuleAction, RuleKind, Screens, Why};
+
+fn today() -> String {
+    autorecord::local_day(chrono::Local::now().fixed_offset())
+}
+
+fn days_ago(n: i64) -> String {
+    let d = chrono::NaiveDate::parse_from_str(&today(), "%Y-%m-%d").unwrap() - chrono::Duration::days(n);
+    d.format("%Y-%m-%d").to_string()
+}
+
+const T0: i64 = 1_796_300_000_000;
+
+fn plan(n: u8, key: &str, modified: i64) -> PlanItem {
+    PlanItem {
+        id: format!("local-{}", n),
+        sync_id: uid(n),
+        day: today(),
+        event_key: key.into(),
+        event_id: Some(format!("EV-{}", n)),
+        title: "Design review".into(),
+        start_at: p::from_ms(1_796_317_200_000),
+        end_at: p::from_ms(1_796_320_800_000),
+        meeting_url: Some("https://zoom.us/j/1".into()),
+        record: true,
+        record_on: RecordOn::Mac,
+        screens: Screens::Window,
+        why: Why::CallLink,
+        user_set: false,
+        recording_kind: Some("meeting".into()),
+        notebook: None,
+        state: ItemState::Planned,
+        reason: None,
+        meeting_id: None,
+        modified_at: p::from_ms(modified),
+    }
+}
+
+fn wire(it: &PlanItem) -> p::PlanSyncItem {
+    store::plan_to_wire(it).unwrap()
+}
+
+fn rule(n: u8, kind: RuleKind, value: &str, modified: i64) -> Rule {
+    Rule {
+        id: format!("rule-{}", n),
+        sync_id: uid(n),
+        kind,
+        value: value.into(),
+        label: "Design review".into(),
+        action: RuleAction::Always,
+        record_on: RecordOn::Iphone,
+        screens: Screens::None,
+        created_at: p::from_ms(modified),
+        modified_at: p::from_ms(modified),
+    }
+}
+
+fn rule_wire(r: &Rule) -> p::RuleSyncItem {
+    p::RuleSyncItem {
+        sync_id: r.sync_id.clone(),
+        kind: r.kind.as_str().into(),
+        value: r.value.clone(),
+        label: r.label.clone(),
+        action: r.action.as_str().into(),
+        record_on: r.record_on.as_str().into(),
+        screens: r.screens.as_str().into(),
+        modified: p::ms(r.modified_at),
+    }
+}
+
+async fn plans(f: &Fx) -> Vec<PlanItem> {
+    let sql = format!("SELECT {} FROM autorecord_plan_items ORDER BY sync_id", autorecord::store::ITEM_COLUMNS);
+    sqlx::query(&sql).fetch_all(f.pool()).await.unwrap().iter().map(autorecord::store::item_from_row).collect()
+}
+
+fn plans_in(items: &[Item]) -> Vec<&p::PlanSyncItem> {
+    items.iter().filter_map(|i| if let Item::Plan(x) = i { Some(x) } else { None }).collect()
+}
+
+fn gones_in<'a>(items: &'a [Item], entity: &str) -> Vec<&'a str> {
+    items.iter().filter_map(|i| match i {
+        Item::Gone(g) if g.entity == entity => Some(g.id.as_str()),
+        _ => None,
+    }).collect()
+}
+
+#[tokio::test]
+async fn plan_and_rule_items_round_trip() {
+    let mac = setup().await;
+    let item = plan(0xb1, "x:EXT-1@2026-12-03T17:00Z", T0);
+    autorecord::store::write_plan(mac.pool(), &[], &[item.clone()]).await.unwrap();
+    let r = rule(0xc1, RuleKind::Person, "dana@acme.com", T0);
+    autorecord::store::upsert_rule(mac.pool(), &r).await.unwrap();
+
+    let (out, _) = store::collect(mac.pool(), PHONE, 0, &tk()).await.unwrap();
+    assert_eq!(plans_in(&out), vec![&wire(&item)]);
+    assert!(out.iter().any(|i| matches!(i, Item::Rule(x) if *x == rule_wire(&r))), "{:?}", out);
+    assert!(out.iter().position(|i| matches!(i, Item::Plan(_))) > out.iter().position(|i| matches!(i, Item::Recording(_))));
+    let msg = Msg::Batch { phase: Phase::Changes, items: out.clone(), last: true, upto: None };
+    assert_eq!(p::decode(&p::encode(&msg)).unwrap(), msg);
+
+    // Another device applies them: the same values, its own id, no event id
+    let other = setup().await;
+    let rep = store::apply(other.pool(), &other.env, PHONE, &tk(), out).await;
+    assert_eq!(rep.applied, 2, "{:?}", rep);
+    let got = plans(&other).await;
+    assert_eq!(got.len(), 1);
+    assert_eq!(wire(&got[0]), wire(&item));
+    assert_ne!(got[0].id, item.id);
+    assert_eq!(got[0].event_id, None);
+    let rules = autorecord::store::load_rules(other.pool()).await.unwrap();
+    assert_eq!(rule_wire(&rules[0]), rule_wire(&r));
+    // Nothing echoes back to the device it came from; others get it
+    let (back, _) = store::collect(other.pool(), PHONE, 0, &tk()).await.unwrap();
+    assert!(!back.iter().any(|i| matches!(i, Item::Plan(_) | Item::Rule(_))), "{:?}", back);
+    let (fwd, _) = store::collect(other.pool(), &uid(0x77), 0, &tk()).await.unwrap();
+    assert_eq!(plans_in(&fwd).len(), 1);
+    // The same item again changes nothing
+    let rep = store::apply(other.pool(), &other.env, PHONE, &tk(), vec![Item::Plan(wire(&item))]).await;
+    assert_eq!((rep.applied, rep.skipped), (0, 1));
+
+    // Checked like the commands' input
+    let ok = wire(&item);
+    for bad in [
+        p::PlanSyncItem { sync_id: "not-a-uuid".into(), ..ok.clone() },
+        p::PlanSyncItem { day: "2026-13-40".into(), ..ok.clone() },
+        p::PlanSyncItem { event_key: " ".into(), ..ok.clone() },
+        p::PlanSyncItem { end: ok.start, ..ok.clone() },
+        p::PlanSyncItem { record_on: "tv".into(), ..ok.clone() },
+        p::PlanSyncItem { screens: "video".into(), ..ok.clone() },
+        p::PlanSyncItem { state: "paused".into(), ..ok.clone() },
+        p::PlanSyncItem { why: "because".into(), ..ok.clone() },
+    ] {
+        assert!(store::plan_from_wire(&bad).is_none(), "{:?}", bad);
+    }
+    let cut = store::plan_from_wire(&p::PlanSyncItem { title: "x".repeat(500), kind: Some("party".into()), notebook: Some("  BIO\n101 ".into()), ..ok.clone() }).unwrap();
+    assert_eq!((cut.title.chars().count(), cut.recording_kind, cut.notebook.as_deref()), (200, None, Some("BIO 101")));
+    let rw = rule_wire(&r);
+    for bad in [
+        p::RuleSyncItem { kind: "topic".into(), ..rw.clone() },
+        p::RuleSyncItem { value: "not-an-email".into(), ..rw.clone() },
+        p::RuleSyncItem { action: "sometimes".into(), ..rw.clone() },
+        p::RuleSyncItem { kind: "call_link".into(), value: "zoom".into(), ..rw.clone() },
+    ] {
+        assert!(store::rule_from_wire(&bad).is_none(), "{:?}", bad);
+    }
+}
+
+#[tokio::test]
+async fn two_plans_for_one_meeting_keep_one() {
+    let f = setup().await;
+    // Planned on the Mac before the devices synced
+    autorecord::store::write_plan(f.pool(), &[], &[plan(0x01, "x:A@2026-12-03T17:00Z", T0)]).await.unwrap();
+    // The iPhone's copy was set by hand: it stays, the Mac's goes
+    let mut theirs = plan(0x02, "x:A@2026-12-03T17:00Z", T0 - 3_600_000);
+    theirs.user_set = true;
+    theirs.record_on = RecordOn::Iphone;
+    theirs.event_id = None;
+    let rep = store::apply(f.pool(), &f.env, PHONE, &tk(), vec![Item::Plan(wire(&theirs))]).await;
+    assert_eq!(rep.applied, 1, "{:?}", rep);
+    let got = plans(&f).await;
+    assert_eq!(got.iter().map(|i| i.sync_id.as_str()).collect::<Vec<_>>(), vec![uid(0x02).as_str()]);
+    assert_eq!(got[0].event_id.as_deref(), Some("EV-1"), "the calendar's event id stays with the meeting");
+    assert_eq!(got[0].record_on, RecordOn::Iphone);
+    let (to_other, upto) = store::collect(f.pool(), &uid(0x77), 0, &tk()).await.unwrap();
+    assert_eq!(gones_in(&to_other, "plan"), vec![uid(0x01).as_str()]);
+
+    // The Mac's copy was set by hand: the iPhone's becomes a gone, for the iPhone too
+    let mut mine = plan(0x03, "x:B@2026-12-03T18:00Z", T0);
+    mine.user_set = true;
+    autorecord::store::write_plan(f.pool(), &[], &[mine.clone()]).await.unwrap();
+    let (_, since) = store::collect(f.pool(), PHONE, 0, &tk()).await.unwrap();
+    let late = plan(0x04, "x:B@2026-12-03T18:00Z", T0 + 60_000);
+    let rep = store::apply(f.pool(), &f.env, PHONE, &tk(), vec![Item::Plan(wire(&late))]).await;
+    assert!(rep.errors.is_empty(), "{:?}", rep);
+    assert!(!plans(&f).await.iter().any(|i| i.sync_id == uid(0x04)));
+    let (to_phone, _) = store::collect(f.pool(), PHONE, since, &tk()).await.unwrap();
+    assert_eq!(gones_in(&to_phone, "plan"), vec![uid(0x04).as_str()]);
+    assert!(plans_in(&to_phone).iter().any(|x| x.sync_id == uid(0x03)), "and the one kept: {:?}", to_phone);
+    // A late copy of the loser never comes back
+    store::apply(f.pool(), &f.env, PHONE, &tk(), vec![Item::Plan(wire(&late))]).await;
+    assert!(!plans(&f).await.iter().any(|i| i.sync_id == uid(0x04)));
+    let _ = upto;
+}
+
+#[tokio::test]
+async fn a_synced_item_never_moves_back() {
+    let f = setup().await;
+    f.db.create_meeting(REC, "Design review").await.unwrap();
+    let mut rec = plan(0x05, "x:C@2026-12-03T17:00Z", T0);
+    rec.state = ItemState::Recording;
+    rec.meeting_id = Some(REC.into());
+    autorecord::store::write_plan(f.pool(), &[], &[rec.clone()]).await.unwrap();
+    let (_, since) = store::collect(f.pool(), PHONE, 0, &tk()).await.unwrap();
+    // A newer copy that still says planned: its edit applies, the state stays
+    let mut newer = plan(0x05, "x:C@2026-12-03T17:00Z", T0 + 3_600_000);
+    newer.screens = Screens::Whole;
+    store::apply(f.pool(), &f.env, PHONE, &tk(), vec![Item::Plan(wire(&newer))]).await;
+    let got = plans(&f).await;
+    assert_eq!((got[0].state, got[0].screens, got[0].meeting_id.as_deref()), (ItemState::Recording, Screens::Whole, Some(REC)));
+    // …and the iPhone is told the state it missed
+    let (to_phone, _) = store::collect(f.pool(), PHONE, since, &tk()).await.unwrap();
+    assert_eq!(plans_in(&to_phone).iter().map(|x| x.state.as_str()).collect::<Vec<_>>(), vec!["recording"]);
+    // An older copy that recorded it moves it forward
+    let mut done = plan(0x05, "x:C@2026-12-03T17:00Z", T0 - 1);
+    done.state = ItemState::Recorded;
+    done.meeting_id = Some(REC.into());
+    store::apply(f.pool(), &f.env, PHONE, &tk(), vec![Item::Plan(wire(&done))]).await;
+    assert_eq!(plans(&f).await[0].state, ItemState::Recorded);
+    // Nothing moves it back, whatever mod says
+    for st in [ItemState::Planned, ItemState::Recording, ItemState::Missed, ItemState::Canceled] {
+        let mut x = plan(0x05, "x:C@2026-12-03T17:00Z", T0 + 9_000_000);
+        x.state = st;
+        store::apply(f.pool(), &f.env, PHONE, &tk(), vec![Item::Plan(wire(&x))]).await;
+        assert_eq!(plans(&f).await[0].state, ItemState::Recorded, "{:?}", st);
+    }
+    // A recording this Mac doesn't have isn't linked
+    let mut other = plan(0x06, "x:D@2026-12-03T19:00Z", T0);
+    other.state = ItemState::Recorded;
+    other.meeting_id = Some(uid(0x99));
+    store::apply(f.pool(), &f.env, PHONE, &tk(), vec![Item::Plan(wire(&other))]).await;
+    assert_eq!(plans(&f).await.iter().find(|i| i.sync_id == uid(0x06)).unwrap().meeting_id, None);
+}
+
+#[tokio::test]
+async fn old_days_are_pruned_and_gones_remove_for_good() {
+    let f = setup().await;
+    let mut old = plan(0x07, "x:E@2026-10-01T17:00Z", T0);
+    old.day = days_ago(31);
+    let keep = plan(0x08, "x:F@2026-12-03T17:00Z", T0);
+    autorecord::store::write_plan(f.pool(), &[], &[old.clone(), keep.clone()]).await.unwrap();
+    let (_, since) = store::collect(f.pool(), PHONE, 0, &tk()).await.unwrap();
+    let keep_from = autorecord::keep_from_day(&today()).unwrap();
+    assert_eq!(autorecord::store::prune_before(f.pool(), &keep_from).await.unwrap(), 1);
+    let (out, _) = store::collect(f.pool(), PHONE, since, &tk()).await.unwrap();
+    assert_eq!(gones_in(&out, "plan"), vec![uid(0x07).as_str()], "a pruned day travels as a gone");
+    // An item older than 30 days isn't taken in
+    let mut stale = plan(0x09, "x:G@2026-10-01T17:00Z", T0);
+    stale.day = days_ago(31);
+    store::apply(f.pool(), &f.env, PHONE, &tk(), vec![Item::Plan(wire(&stale))]).await;
+    assert!(!plans(&f).await.iter().any(|i| i.sync_id == uid(0x09)));
+
+    // Gones from the iPhone: the item and the rule go, late copies are refused
+    let r = rule(0xc5, RuleKind::CallLink, "", T0);
+    autorecord::store::upsert_rule(f.pool(), &r).await.unwrap();
+    let rep = store::apply(
+        f.pool(),
+        &f.env,
+        PHONE,
+        &tk(),
+        vec![
+            Item::Gone(p::GoneItem { entity: "plan".into(), id: uid(0x08), rec: None }),
+            Item::Gone(p::GoneItem { entity: "rule".into(), id: uid(0xc5), rec: None }),
+        ],
+    )
+    .await;
+    assert_eq!(rep.applied, 2, "{:?}", rep);
+    assert!(plans(&f).await.is_empty());
+    assert!(autorecord::store::load_rules(f.pool()).await.unwrap().is_empty());
+    store::apply(f.pool(), &f.env, PHONE, &tk(), vec![Item::Plan(wire(&keep)), Item::Rule(rule_wire(&r))]).await;
+    assert!(plans(&f).await.is_empty());
+    assert!(autorecord::store::load_rules(f.pool()).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn rules_merge_by_mod_and_keep_one_per_thing() {
+    let f = setup().await;
+    let mine = rule(0xd1, RuleKind::Series, "EXT-1", T0);
+    autorecord::store::upsert_rule(f.pool(), &mine).await.unwrap();
+    // Older: skipped; newer: applied (created_at stays)
+    let mut older = rule_wire(&mine);
+    older.action = "never".into();
+    older.modified = T0 - 1;
+    store::apply(f.pool(), &f.env, PHONE, &tk(), vec![Item::Rule(older.clone())]).await;
+    assert_eq!(autorecord::store::load_rules(f.pool()).await.unwrap()[0].action, RuleAction::Always);
+    let newer = p::RuleSyncItem { modified: T0 + 1, ..older };
+    store::apply(f.pool(), &f.env, PHONE, &tk(), vec![Item::Rule(newer)]).await;
+    let got = autorecord::store::load_rules(f.pool()).await.unwrap();
+    assert_eq!((got[0].action, got[0].created_at), (RuleAction::Never, mine.created_at));
+    // The same series under another sync id: the later stays
+    let (_, since) = store::collect(f.pool(), PHONE, 0, &tk()).await.unwrap();
+    let twin_old = rule(0xd2, RuleKind::Series, "EXT-1", T0 - 5);
+    store::apply(f.pool(), &f.env, PHONE, &tk(), vec![Item::Rule(rule_wire(&twin_old))]).await;
+    let got = autorecord::store::load_rules(f.pool()).await.unwrap();
+    assert_eq!(got.iter().map(|r| r.sync_id.as_str()).collect::<Vec<_>>(), vec![uid(0xd1).as_str()]);
+    let (to_phone, _) = store::collect(f.pool(), PHONE, since, &tk()).await.unwrap();
+    assert_eq!(gones_in(&to_phone, "rule"), vec![uid(0xd2).as_str()]);
+    let twin_new = rule(0xd3, RuleKind::Series, "EXT-1", T0 + 50);
+    store::apply(f.pool(), &f.env, PHONE, &tk(), vec![Item::Rule(rule_wire(&twin_new))]).await;
+    let got = autorecord::store::load_rules(f.pool()).await.unwrap();
+    assert_eq!(got.iter().map(|r| r.sync_id.as_str()).collect::<Vec<_>>(), vec![uid(0xd3).as_str()]);
+}
+
+#[tokio::test]
+async fn who_started_a_recording_travels() {
+    let f = setup().await;
+    f.db.create_meeting(REC, "Design review").await.unwrap();
+    autorecord::store::set_meeting_origin(f.pool(), REC, Some("today"), None).await.unwrap();
+    let (out, _) = store::collect(f.pool(), PHONE, 0, &tk()).await.unwrap();
+    assert!(out.iter().any(|i| matches!(i, Item::Recording(r) if r.started_by.as_deref() == Some("today"))), "{:?}", out);
+    let a = uid(0xa2);
+    let b = uid(0xa3);
+    store::apply(
+        f.pool(),
+        &f.env,
+        PHONE,
+        &tk(),
+        vec![
+            Item::Recording(p::RecordingItem { started_by: Some("always_on".into()), ..rec_item(&a, "Conversation", 5) }),
+            Item::Recording(p::RecordingItem { started_by: Some("somebody".into()), ..rec_item(&b, "Other", 5) }),
+        ],
+    )
+    .await;
+    assert_eq!(f.db.get_meeting(&a).await.unwrap().unwrap().started_by.as_deref(), Some("always_on"));
+    assert_eq!(f.db.get_meeting(&b).await.unwrap().unwrap().started_by, None, "only the known values");
+    // Without the field (an older iPhone) it stays
+    store::apply(f.pool(), &f.env, PHONE, &tk(), vec![Item::Recording(rec_item(&a, "Conversation", 6))]).await;
+    assert_eq!(f.db.get_meeting(&a).await.unwrap().unwrap().started_by.as_deref(), Some("always_on"));
+}
+
+#[test]
+fn older_parsers_and_newer_kinds() {
+    // An older version's recording (no startedBy field) reads a new one
+    #[derive(serde::Deserialize)]
+    #[allow(dead_code)]
+    struct OldRecording {
+        id: String,
+        title: String,
+        started: i64,
+        kind: String,
+        #[serde(rename = "mod")]
+        modified: i64,
+    }
+    let Msg::Batch { items, .. } = golden_messages().into_iter().find(|(n, _)| *n == "recording_started_by").unwrap().1 else { panic!() };
+    let Item::Recording(r) = &items[0] else { panic!() };
+    let json = serde_json::to_value(r).unwrap();
+    assert_eq!(json["startedBy"], "today");
+    let old: OldRecording = serde_json::from_value(json).unwrap();
+    assert_eq!(old.title, "Design review");
+    // An item kind from a newer version is skipped; the rest of the batch applies
+    let raw = format!(
+        r#"{{"t":"batch","v":1,"phase":"changes","last":true,"items":[{{"k":"hologram","id":"x"}},{{"k":"gone","entity":"mark","id":"{}"}}]}}"#,
+        uid(1)
+    );
+    let Msg::Batch { items, .. } = p::decode(raw.as_bytes()).unwrap() else { panic!() };
+    assert_eq!(items, vec![Item::Gone(p::GoneItem { entity: "mark".into(), id: uid(1), rec: None })]);
+    // A known kind that is malformed still fails, as before
+    let bad = r#"{"t":"batch","v":1,"phase":"changes","last":true,"items":[{"k":"plan","sync_id":"x"}]}"#;
+    assert!(p::decode(bad.as_bytes()).is_err());
+    // hello/welcome from an older version (no caps) still decode
+    assert!(matches!(p::decode(br#"{"t":"hello","v":1,"device_id":"a","nonce":"b"}"#).unwrap(), Msg::Hello { caps, .. } if caps.is_empty()));
+}
+
+#[tokio::test]
+async fn a_device_that_doesnt_sync_today_never_gets_its_items() {
+    let f = setup().await;
+    autorecord::store::write_plan(f.pool(), &[], &[plan(0x0a, "x:H@2026-12-03T17:00Z", T0)]).await.unwrap();
+    autorecord::store::upsert_rule(f.pool(), &rule(0xd4, RuleKind::CallLink, "", T0)).await.unwrap();
+    let (skip, upto) = store::collect_for(f.pool(), PHONE, 0, &tk(), store::TodayOut::Skip).await.unwrap();
+    assert!(!skip.iter().any(|i| matches!(i, Item::Plan(_) | Item::Rule(_))), "{:?}", skip);
+    // Deleted later: not even the gone
+    autorecord::store::prune_before(f.pool(), "9999-01-01").await.unwrap();
+    let (skip, _) = store::collect_for(f.pool(), PHONE, 0, &tk(), store::TodayOut::Skip).await.unwrap();
+    assert!(gones_in(&skip, "plan").is_empty());
+    // Its first session that syncs them: every one there is, even before its cursor
+    autorecord::store::write_plan(f.pool(), &[], &[plan(0x0b, "x:I@2026-12-03T17:00Z", T0)]).await.unwrap();
+    let (_, now) = store::collect(f.pool(), PHONE, 0, &tk()).await.unwrap();
+    let (all, _) = store::collect_for(f.pool(), PHONE, now, &tk(), store::TodayOut::All).await.unwrap();
+    assert_eq!(plans_in(&all).iter().map(|x| x.sync_id.as_str()).collect::<Vec<_>>(), vec![uid(0x0b).as_str()]);
+    assert!(all.iter().any(|i| matches!(i, Item::Rule(_))));
+    assert!(gones_in(&all, "plan").is_empty(), "gones of what it never had stay behind");
+    let (changes, _) = store::collect_for(f.pool(), PHONE, now, &tk(), store::TodayOut::Changes).await.unwrap();
+    assert!(changes.is_empty(), "{:?}", changes);
+    let _ = upto;
+}
+
+#[tokio::test]
+async fn loopback_today_items_cross_only_with_today_and_pro() {
+    let l = start_server(true).await;
+    let device = uid(0x5a);
+    *l.server.pairing.lock() = Some(PendingPair::new());
+    let code = l.server.pairing.lock().as_ref().unwrap().code.clone();
+    let Msg::Paired { secret, .. } = pair(&l, &code, &device).await else { panic!("not paired") };
+    let secret = p::unb64(&secret).unwrap();
+    autorecord::store::write_plan(l.f.pool(), &[], &[plan(0x0c, "x:J@2026-12-03T17:00Z", T0)]).await.unwrap();
+
+    // An iPhone without Today: nothing of it
+    let (got, upto) = phone_session(&l, &device, &secret, 0, vec![], vec![]).await.unwrap();
+    assert!(!got.iter().any(|i| matches!(i, Item::Plan(_))), "{:?}", got);
+    // Updated, it says so: the whole plan arrives once, and its own items go in
+    let theirs = PlanItem { record_on: RecordOn::Iphone, ..plan(0x0d, "x:K@2026-12-03T19:00Z", T0) };
+    let today_cap = vec![p::CAP_TODAY.to_string()];
+    let (got, upto2) =
+        phone_session_caps(&l, &device, &secret, upto, vec![], vec![Item::Plan(wire(&theirs))], today_cap.clone()).await.unwrap();
+    assert_eq!(plans_in(&got).iter().map(|x| x.sync_id.as_str()).collect::<Vec<_>>(), vec![uid(0x0c).as_str()]);
+    assert!(plans(&l.f).await.iter().any(|i| i.sync_id == uid(0x0d) && i.record_on == RecordOn::Iphone));
+    let mut marked = false;
+    for _ in 0..100 {
+        if store::today_peer(l.f.pool(), &device).await {
+            marked = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(marked, "the Mac remembers this iPhone syncs Today");
+    let (got, _) = phone_session_caps(&l, &device, &secret, upto2, vec![], vec![], today_cap.clone()).await.unwrap();
+    assert!(plans_in(&got).is_empty(), "after that only changes: {:?}", got);
+
+    // No Pro on the Mac: the session ends before any item, nothing is taken in
+    let l2 = start_server(false).await;
+    let dev2 = uid(0x5b);
+    pairing::store_secret(&dev2, &SECRET).unwrap();
+    store::add_device(l2.f.pool(), &dev2, "Test iPhone").await.unwrap();
+    let r = phone_session_caps(&l2, &dev2, &SECRET, 0, vec![], vec![Item::Plan(wire(&theirs))], today_cap).await;
+    assert!(matches!(&r, Err(Msg::Error { code, .. }) if code == "pro_required"), "{:?}", r);
+    assert!(plans(&l2.f).await.is_empty());
+    pairing::delete_secret(&dev2).unwrap();
+}
+
+#[cfg(not(feature = "mas"))]
+#[tokio::test]
+async fn record_on_other_devices_needs_sync_on_and_an_iphone_that_syncs_today() {
+    let f = setup().await;
+    assert!(!super::today_paired(f.pool()).await);
+    store::kv_set(f.pool(), "enabled", "1").await.unwrap();
+    store::add_device(f.pool(), PHONE, "iPhone").await.unwrap();
+    assert!(!super::today_paired(f.pool()).await, "paired, but it hasn't synced Today");
+    store::set_today_peer(f.pool(), PHONE).await;
+    assert!(super::today_paired(f.pool()).await);
+    store::kv_set(f.pool(), "enabled", "0").await.unwrap();
+    assert!(!super::today_paired(f.pool()).await, "sync off");
 }

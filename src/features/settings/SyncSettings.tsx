@@ -252,6 +252,11 @@ export function SyncSettings() {
                     screens. Delete and Strike from the record apply on both devices. Audio, chats and review guides stay on the
                     device that made them.
                 </p>
+                <p className="section-desc">
+                    Today's list and rules sync too, so Record on can name your iPhone or this Mac and only that device records
+                    the meeting. Until the two have synced that day, each follows its own list, so a meeting ticked on both can
+                    be recorded twice.
+                </p>
             </section>
             {error && <p className="ai-error-text">{error}</p>}
         </>

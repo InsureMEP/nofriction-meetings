@@ -10,6 +10,7 @@
 
 use super::merge;
 use super::protocol::{self as p, Item};
+use crate::autorecord::{self, ItemState, MissReason, PlanItem, RecordOn, Rule, RuleAction, RuleKind, Screens, Why};
 use crate::redaction::{self, RedactionEnv};
 use sqlx::{Pool, Row, Sqlite, SqliteConnection};
 use std::collections::HashSet;
@@ -49,6 +50,9 @@ const TRACKED: &[Tracked] = &[
     // Photos and screens: screen states with a picture, and legacy frames
     Tracked { table: "screen_states", entity: "screen", record_id: "{row}.state_id", rec: "{row}.meeting_id", update_of: Some("keyframe_path"), delete_is_gone: true, insert_when: Some("NEW.keyframe_path IS NOT NULL"), delete_when: None },
     Tracked { table: "frames", entity: "screen", record_id: "(SELECT sync_id FROM frames WHERE id = {row}.id)", rec: "{row}.meeting_id", update_of: Some("file_path"), delete_is_gone: true, insert_when: None, delete_when: None },
+    // Today (docs/AUTO_RECORDING.md §9): plan items and rules, by sync id
+    Tracked { table: "autorecord_plan_items", entity: "plan", record_id: "{row}.sync_id", rec: "NULL", update_of: None, delete_is_gone: true, insert_when: None, delete_when: None },
+    Tracked { table: "autorecord_rules", entity: "rule", record_id: "{row}.sync_id", rec: "NULL", update_of: None, delete_is_gone: true, insert_when: None, delete_when: None },
 ];
 
 /// Tables whose rows get a random `sync_id` (they have integer ids)
@@ -226,6 +230,26 @@ pub async fn ensure_schema(conn: &mut SqliteConnection) -> Result<(), sqlx::Erro
             .execute(&mut *conn)
             .await?;
     }
+    // Today's plan items and rules joined later: their own one-time backfill
+    let done: Option<String> = sqlx::query_scalar("SELECT value FROM sync_kv WHERE key = 'backfilled_today'")
+        .fetch_optional(&mut *conn)
+        .await?;
+    if done.is_none() {
+        sqlx::query("UPDATE sync_counter SET n = n + 1 WHERE id = 1").execute(&mut *conn).await?;
+        for (entity, table) in [("plan", "autorecord_plan_items"), ("rule", "autorecord_rules")] {
+            sqlx::query(&format!(
+                "INSERT OR IGNORE INTO sync_meta (entity, record_id, rec, origin, created_seq, seq, modified_at, last_src, deleted) \
+                 SELECT ?, t.sync_id, NULL, NULL, c.n, c.n, 0, NULL, 0 FROM {} t, sync_counter c WHERE c.id = 1",
+                table
+            ))
+            .bind(entity)
+            .execute(&mut *conn)
+            .await?;
+        }
+        sqlx::query("INSERT OR REPLACE INTO sync_kv (key, value) VALUES ('backfilled_today', '1')")
+            .execute(&mut *conn)
+            .await?;
+    }
     Ok(())
 }
 
@@ -320,6 +344,18 @@ pub async fn device_known(pool: &Pool<Sqlite>, id: &str) -> bool {
         .is_some()
 }
 
+/// This device has synced Today's items with this Mac (it said
+/// [`p::CAP_TODAY`] in a session that finished).
+pub async fn today_peer(pool: &Pool<Sqlite>, id: &str) -> bool {
+    kv_get(pool, &format!("today_peer:{}", id)).await.as_deref() == Some("1")
+}
+
+pub async fn set_today_peer(pool: &Pool<Sqlite>, id: &str) {
+    if let Err(e) = kv_set(pool, &format!("today_peer:{}", id), "1").await {
+        log::warn!("Sync: {}", e);
+    }
+}
+
 pub async fn mark_synced(pool: &Pool<Sqlite>, id: &str, error: Option<&str>) {
     let now = chrono::Utc::now().to_rfc3339();
     let _ = match error {
@@ -357,15 +393,34 @@ fn opt_ms(s: Option<String>) -> Option<i64> {
     s.as_deref().and_then(p::parse_time_ms)
 }
 
+/// Which of Today's items (`plan`, `rule`) go to a peer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TodayOut {
+    /// It doesn't sync them (an older version)
+    Skip,
+    /// The ones changed since its cursor, like everything else
+    Changes,
+    /// Every one there is: its first session that syncs them
+    All,
+}
+
 /// Items for `peer`: changes numbered in `(since, upto]` that didn't come
 /// from it. Returns the items (removals first) and `upto`.
 pub async fn collect(pool: &Pool<Sqlite>, peer: &str, since: i64, token_key: &[u8]) -> Result<(Vec<Item>, i64), String> {
+    collect_for(pool, peer, since, token_key, TodayOut::Changes).await
+}
+
+/// [`collect`], with Today's items as `today` says.
+pub async fn collect_for(pool: &Pool<Sqlite>, peer: &str, since: i64, token_key: &[u8], today: TodayOut) -> Result<(Vec<Item>, i64), String> {
     let upto = current_seq(pool).await?;
     let rows = sqlx::query(
         "SELECT entity, record_id, rec, origin, created_seq, modified_at, deleted FROM sync_meta \
-         WHERE seq > ? AND seq <= ? AND (last_src IS NULL OR last_src != ?) ORDER BY seq",
+         WHERE ((seq > ? AND seq <= ?) OR (? AND entity IN ('plan', 'rule') AND deleted = 0 AND seq <= ?)) \
+         AND (last_src IS NULL OR last_src != ?) ORDER BY seq",
     )
     .bind(since)
+    .bind(upto)
+    .bind(today == TodayOut::All)
     .bind(upto)
     .bind(peer)
     .fetch_all(pool)
@@ -393,6 +448,9 @@ pub async fn collect(pool: &Pool<Sqlite>, peer: &str, since: i64, token_key: &[u
     let mut conn = pool.acquire().await.map_err(err("Database busy"))?;
     let mut items = Vec::new();
     for row in rows {
+        if today == TodayOut::Skip && matches!(row.entity.as_str(), "plan" | "rule") {
+            continue;
+        }
         let rec_gone = row.rec.as_ref().map(|r| gone_recordings.contains(r)).unwrap_or(false);
         if row.entity != "recording" && rec_gone {
             continue; // the recording's gone covers it
@@ -420,6 +478,8 @@ pub async fn collect(pool: &Pool<Sqlite>, peer: &str, since: i64, token_key: &[u
                 ScreenOut::Skip => continue,
                 ScreenOut::Missing => None,
             },
+            "plan" => plan_item(&mut conn, &row.record_id).await?.map(Item::Plan),
+            "rule" => rule_item(&mut conn, &row.record_id).await?.map(Item::Rule),
             _ => None,
         };
         match built {
@@ -440,7 +500,7 @@ pub async fn collect(pool: &Pool<Sqlite>, peer: &str, since: i64, token_key: &[u
 fn gone_item(row: &MetaRow) -> Option<p::GoneItem> {
     let id = p::wire_id(&row.record_id)?;
     let entity = match row.entity.as_str() {
-        "recording" | "line" | "mark" | "ref" | "topic" | "notes" | "screen" => row.entity.clone(),
+        "recording" | "line" | "mark" | "ref" | "topic" | "notes" | "screen" | "plan" | "rule" => row.entity.clone(),
         _ => return None,
     };
     Some(p::GoneItem { entity, id, rec: row.rec.as_deref().and_then(p::wire_id) })
@@ -449,7 +509,7 @@ fn gone_item(row: &MetaRow) -> Option<p::GoneItem> {
 async fn recording_item(conn: &mut SqliteConnection, id: &str, modified: i64) -> Result<Option<p::RecordingItem>, String> {
     let Some(wire) = p::wire_id(id) else { return Ok(None) };
     let Some(r) = sqlx::query(
-        "SELECT id, title, started_at, ended_at, planned_minutes, class_name, recording_kind FROM meetings WHERE id = ?",
+        "SELECT id, title, started_at, ended_at, planned_minutes, class_name, recording_kind, started_by FROM meetings WHERE id = ?",
     )
     .bind(id)
     .fetch_optional(&mut *conn)
@@ -505,6 +565,73 @@ async fn recording_item(conn: &mut SqliteConnection, id: &str, modified: i64) ->
         cal,
         people,
         modified,
+        started_by: r.get::<Option<String>, _>("started_by").filter(|s| STARTED_BY.contains(&s.as_str())),
+    }))
+}
+
+/// `startedBy` values that travel (anything else isn't sent or kept)
+const STARTED_BY: &[&str] = &["today", "up_next", "always_on"];
+
+// ─── Today's items (docs/AUTO_RECORDING.md §9) ─────────────────────────────
+
+async fn plan_item(conn: &mut SqliteConnection, sync_id: &str) -> Result<Option<p::PlanSyncItem>, String> {
+    Ok(plan_row(conn, sync_id).await?.and_then(|it| plan_to_wire(&it)))
+}
+
+/// A plan item as it travels (None for a sync id that isn't a UUID)
+pub fn plan_to_wire(it: &PlanItem) -> Option<p::PlanSyncItem> {
+    Some(p::PlanSyncItem {
+        sync_id: p::wire_id(&it.sync_id)?,
+        day: it.day.clone(),
+        event_key: it.event_key.clone(),
+        title: it.title.clone(),
+        start: p::ms(it.start_at),
+        end: p::ms(it.end_at),
+        meeting_url: it.meeting_url.clone(),
+        record: it.record,
+        record_on: it.record_on.as_str().into(),
+        screens: it.screens.as_str().into(),
+        why: it.why.as_str().into(),
+        user_set: it.user_set,
+        kind: it.recording_kind.clone(),
+        notebook: it.notebook.clone(),
+        state: it.state.as_str().into(),
+        reason: it.reason.map(|r| r.as_str().to_string()),
+        recording: it.meeting_id.as_deref().and_then(p::wire_id),
+        modified: p::ms(it.modified_at),
+    })
+}
+
+async fn plan_row(conn: &mut SqliteConnection, sync_id: &str) -> Result<Option<PlanItem>, String> {
+    let sql = format!("SELECT {} FROM autorecord_plan_items WHERE sync_id = ?", autorecord::store::ITEM_COLUMNS);
+    Ok(sqlx::query(&sql)
+        .bind(sync_id)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(err("Couldn't read a plan item"))?
+        .as_ref()
+        .map(autorecord::store::item_from_row))
+}
+
+async fn rule_item(conn: &mut SqliteConnection, sync_id: &str) -> Result<Option<p::RuleSyncItem>, String> {
+    let Some(wire) = p::wire_id(sync_id) else { return Ok(None) };
+    let Some(r) = sqlx::query("SELECT kind, value, label, action, record_on, screens, modified_at FROM autorecord_rules WHERE sync_id = ?")
+        .bind(sync_id)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(err("Couldn't read a rule"))?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(p::RuleSyncItem {
+        sync_id: wire,
+        kind: r.get("kind"),
+        value: r.get("value"),
+        label: r.get("label"),
+        action: r.get("action"),
+        record_on: r.get("record_on"),
+        screens: r.get("screens"),
+        modified: p::parse_time_ms(&r.get::<String, _>("modified_at")).unwrap_or(0),
     }))
 }
 
@@ -983,6 +1110,8 @@ fn item_id(item: &Item) -> Option<String> {
         Item::Topic(x) => x.id.clone(),
         Item::Screen(x) => x.id.clone(),
         Item::Gone(x) => x.id.clone(),
+        Item::Plan(x) => x.sync_id.clone(),
+        Item::Rule(x) => x.sync_id.clone(),
     })
 }
 
@@ -1226,6 +1355,22 @@ async fn apply_gone(pool: &Pool<Sqlite>, env: &RedactionEnv, peer: &str, g: &p::
             remember_gone(&mut conn, "screen", &id, Some(&meeting), peer).await?;
             Ok(true)
         }
+        "plan" | "rule" => {
+            let Some(id) = p::wire_id(&g.id) else { return Ok(false) };
+            let table = if g.entity == "plan" { "autorecord_plan_items" } else { "autorecord_rules" };
+            let mut tx = pool.begin().await.map_err(err("Database busy"))?;
+            set_apply(&mut tx, peer, now).await?;
+            let n = sqlx::query(&format!("DELETE FROM {} WHERE sync_id = ?", table))
+                .bind(&id)
+                .execute(&mut *tx)
+                .await
+                .map_err(err("Couldn't remove it"))?
+                .rows_affected();
+            remember_gone(&mut tx, &g.entity, &id, None, peer).await?;
+            clear_apply(&mut tx).await?;
+            tx.commit().await.map_err(err("Couldn't remove it"))?;
+            Ok(n > 0)
+        }
         "mark" | "ref" | "topic" | "notes" => {
             let (table, key) = match g.entity.as_str() {
                 "mark" => ("meeting_markers", "id"),
@@ -1291,6 +1436,8 @@ async fn apply_content(pool: &Pool<Sqlite>, peer: &str, items: &[Item], report: 
             Item::Mark(m) => apply_mark(&mut tx, peer, m).await?,
             Item::Ref(r) => apply_ref(&mut tx, peer, r).await?,
             Item::Topic(t) => apply_topic(&mut tx, peer, t).await?,
+            Item::Plan(x) => apply_plan(&mut tx, peer, x).await?,
+            Item::Rule(x) => apply_rule(&mut tx, peer, x).await?,
             _ => false,
         };
         if changed {
@@ -1358,6 +1505,15 @@ async fn apply_recording(tx: &mut SqliteConnection, peer: &str, r: &p::Recording
         .execute(&mut *tx)
         .await
         .map_err(err("Couldn't add a recording"))?;
+    }
+    if let Some(by) = r.started_by.as_deref().filter(|b| STARTED_BY.contains(b)) {
+        // Who started it (Today, Up next, Always on); never cleared by an older peer
+        sqlx::query("UPDATE meetings SET started_by = ? WHERE id = ?")
+            .bind(by)
+            .bind(&id)
+            .execute(&mut *tx)
+            .await
+            .map_err(err("Couldn't update a recording"))?;
     }
     // Calendar details and people
     match &r.cal {
@@ -1610,4 +1766,299 @@ async fn apply_topic(tx: &mut SqliteConnection, peer: &str, t: &p::TopicItem) ->
     .map_err(err("Couldn't save a topic"))?
     .rows_affected();
     Ok(n > 0)
+}
+
+// ─── Today's items from a peer (docs/AUTO_RECORDING.md §9) ─────────────────
+
+/// Longest event key a plan item takes (`x:<external id>@<minute>`)
+const MAX_EVENT_KEY: usize = 1100;
+const MAX_URL: usize = 2048;
+
+/// Send this record to every device again, the peer it came from too (a
+/// merge kept something of ours it doesn't have).
+async fn resend(conn: &mut SqliteConnection, entity: &str, record_id: &str) -> Result<(), String> {
+    sqlx::query("UPDATE sync_counter SET n = n + 1 WHERE id = 1").execute(&mut *conn).await.map_err(err("Couldn't save sync state"))?;
+    sqlx::query("UPDATE sync_meta SET seq = (SELECT n FROM sync_counter WHERE id = 1), last_src = NULL WHERE entity = ? AND record_id = ?")
+        .bind(entity)
+        .bind(record_id)
+        .execute(&mut *conn)
+        .await
+        .map(|_| ())
+        .map_err(err("Couldn't save sync state"))
+}
+
+/// A peer's record that lost a duplicate merge: gone for good here, and the
+/// gone goes back to that peer too (it still has it).
+async fn gone_to_peer(conn: &mut SqliteConnection, entity: &str, record_id: &str) -> Result<(), String> {
+    sqlx::query("UPDATE sync_counter SET n = n + 1 WHERE id = 1").execute(&mut *conn).await.map_err(err("Couldn't save sync state"))?;
+    sqlx::query(&format!(
+        "INSERT INTO sync_meta (entity, record_id, rec, origin, created_seq, seq, modified_at, last_src, deleted) \
+         SELECT ?, ?, NULL, NULL, n, n, {now}, NULL, 1 FROM sync_counter WHERE id = 1 \
+         ON CONFLICT(entity, record_id) DO UPDATE SET deleted = 1, seq = excluded.seq, last_src = NULL",
+        now = NOW_MS_SQL
+    ))
+    .bind(entity)
+    .bind(record_id)
+    .execute(&mut *conn)
+    .await
+    .map(|_| ())
+    .map_err(err("Couldn't save sync state"))
+}
+
+/// A peer's plan item, checked with the commands' rules (§12). None: skipped.
+pub fn plan_from_wire(x: &p::PlanSyncItem) -> Option<PlanItem> {
+    let sync_id = p::wire_id(&x.sync_id)?;
+    let day = chrono::NaiveDate::parse_from_str(&x.day, "%Y-%m-%d").ok()?.format("%Y-%m-%d").to_string();
+    let event_key = x.event_key.trim();
+    let (start_at, end_at) = (p::from_ms(x.start), p::from_ms(x.end));
+    if day != x.day || event_key.is_empty() || event_key.chars().count() > MAX_EVENT_KEY || end_at <= start_at {
+        return None;
+    }
+    Some(PlanItem {
+        id: String::new(),
+        sync_id,
+        day,
+        event_key: event_key.to_string(),
+        // The calendar's event id is this device's own (filled by the next plan)
+        event_id: None,
+        title: autorecord::clean_title(&x.title),
+        start_at,
+        end_at,
+        meeting_url: x.meeting_url.as_deref().map(str::trim).filter(|u| !u.is_empty() && u.len() <= MAX_URL).map(str::to_string),
+        record: x.record,
+        record_on: RecordOn::parse(&x.record_on)?,
+        screens: Screens::parse(&x.screens)?,
+        why: Why::parse(&x.why)?,
+        user_set: x.user_set,
+        recording_kind: x
+            .kind
+            .as_deref()
+            .and_then(crate::recording_kind::RecordingKind::parse)
+            .map(|k| k.as_str().to_string()),
+        notebook: x.notebook.as_deref().and_then(crate::notebooks::normalize),
+        state: ItemState::parse(&x.state)?,
+        reason: x.reason.as_deref().and_then(MissReason::parse),
+        meeting_id: x.recording.as_deref().and_then(p::wire_id),
+        modified_at: p::from_ms(x.modified),
+    })
+}
+
+async fn write_plan_row(conn: &mut SqliteConnection, it: &PlanItem, exists: bool) -> Result<(), String> {
+    let sql = if exists {
+        "UPDATE autorecord_plan_items SET id = ?, sync_id = ?, day = ?, event_key = ?, event_id = ?, title = ?, start_at = ?, \
+         end_at = ?, meeting_url = ?, record = ?, record_on = ?, screens = ?, why = ?, user_set = ?, recording_kind = ?, \
+         notebook = ?, state = ?, reason = ?, meeting_id = ?, modified_at = ? WHERE sync_id = ?"
+            .to_string()
+    } else {
+        format!(
+            "INSERT INTO autorecord_plan_items ({}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            autorecord::store::ITEM_COLUMNS
+        )
+    };
+    let mut q = autorecord::store::bind_item(sqlx::query(&sql), it);
+    if exists {
+        q = q.bind(&it.sync_id);
+    }
+    q.execute(&mut *conn).await.map(|_| ()).map_err(err("Couldn't save a plan item"))
+}
+
+/// Last writer wins by `mod` (the iPhone's copy wins a tie: the Mac only
+/// hears from iPhones), `state` only forward, and one item per meeting: of
+/// two for the same day and event key, the one set by hand (else the later)
+/// stays and the other becomes a gone on both devices.
+async fn apply_plan(tx: &mut SqliteConnection, peer: &str, x: &p::PlanSyncItem) -> Result<bool, String> {
+    let Some(mut incoming) = plan_from_wire(x) else { return Ok(false) };
+    let today = autorecord::local_day(chrono::Local::now().fixed_offset());
+    if autorecord::keep_from_day(&today).is_some_and(|k| incoming.day < k) || is_gone(tx, "plan", &incoming.sync_id).await? {
+        return Ok(false);
+    }
+    // Linked to a recording only once that recording is here
+    if let Some(m) = incoming.meeting_id.clone() {
+        if !meeting_exists(tx, &m).await? {
+            incoming.meeting_id = None;
+        }
+    }
+    let local = plan_row(tx, &incoming.sync_id).await?;
+    let mut candidate = match &local {
+        Some(l) => {
+            let merged = autorecord::merge_synced(l, &incoming, true);
+            if merged == *l {
+                return Ok(false);
+            }
+            merged
+        }
+        None => PlanItem { id: uuid::Uuid::new_v4().to_string(), ..incoming.clone() },
+    };
+    set_apply(tx, peer, x.modified).await?;
+    let sql = format!(
+        "SELECT {} FROM autorecord_plan_items WHERE day = ? AND event_key = ? AND sync_id != ?",
+        autorecord::store::ITEM_COLUMNS
+    );
+    let twin = sqlx::query(&sql)
+        .bind(&candidate.day)
+        .bind(&candidate.event_key)
+        .bind(&candidate.sync_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(err("Couldn't read a plan item"))?
+        .as_ref()
+        .map(autorecord::store::item_from_row);
+    if let Some(twin) = twin {
+        if autorecord::keeps_first(&twin, &candidate) {
+            if local.is_some() {
+                sqlx::query("DELETE FROM autorecord_plan_items WHERE sync_id = ?")
+                    .bind(&candidate.sync_id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(err("Couldn't remove a plan item"))?;
+            }
+            gone_to_peer(tx, "plan", &candidate.sync_id).await?;
+            resend(tx, "plan", &twin.sync_id).await?;
+            return Ok(true);
+        }
+        // Ours goes; the calendar's event id stays with the meeting
+        candidate.event_id = candidate.event_id.or(twin.event_id.clone());
+        sqlx::query("DELETE FROM autorecord_plan_items WHERE sync_id = ?")
+            .bind(&twin.sync_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(err("Couldn't remove a plan item"))?;
+    }
+    write_plan_row(tx, &candidate, local.is_some()).await?;
+    // The merge kept something of ours (a later state): the peer gets it
+    if plan_to_wire(&candidate).as_ref() != plan_to_wire(&incoming).as_ref() {
+        resend(tx, "plan", &candidate.sync_id).await?;
+    }
+    Ok(true)
+}
+
+/// A peer's rule, checked with the commands' rules (§12). None: skipped.
+pub fn rule_from_wire(x: &p::RuleSyncItem) -> Option<Rule> {
+    let sync_id = p::wire_id(&x.sync_id)?;
+    let kind = RuleKind::parse(&x.kind)?;
+    let value = match kind {
+        RuleKind::Series => Some(x.value.trim().to_string()).filter(|v| !v.is_empty() && v.chars().count() <= 512)?,
+        RuleKind::Person => Some(x.value.trim().to_lowercase()).filter(|v| v.contains('@') && v.chars().count() <= 254)?,
+        RuleKind::CallLink => Some(String::new()).filter(|_| x.value.trim().is_empty())?,
+    };
+    let at = p::from_ms(x.modified);
+    Some(Rule {
+        id: String::new(),
+        sync_id,
+        kind,
+        value,
+        label: autorecord::clean_title(&x.label),
+        action: RuleAction::parse(&x.action)?,
+        record_on: RecordOn::parse(&x.record_on)?,
+        screens: Screens::parse(&x.screens)?,
+        created_at: at,
+        modified_at: at,
+    })
+}
+
+async fn rule_row(conn: &mut SqliteConnection, sync_id: &str) -> Result<Option<Rule>, String> {
+    let sql = "SELECT id, sync_id, kind, value, label, action, record_on, screens, created_at, modified_at FROM autorecord_rules WHERE sync_id = ?";
+    let Some(r) = sqlx::query(sql).bind(sync_id).fetch_optional(&mut *conn).await.map_err(err("Couldn't read a rule"))? else {
+        return Ok(None);
+    };
+    let ts = |c: &str| autorecord::store::parse_ts(&r.get::<String, _>(c));
+    Ok(Some(Rule {
+        id: r.get("id"),
+        sync_id: r.get("sync_id"),
+        kind: RuleKind::parse(&r.get::<String, _>("kind")).unwrap_or(RuleKind::Series),
+        value: r.get("value"),
+        label: r.get("label"),
+        action: RuleAction::parse(&r.get::<String, _>("action")).unwrap_or(RuleAction::Never),
+        record_on: RecordOn::parse(&r.get::<String, _>("record_on")).unwrap_or(RecordOn::Mac),
+        screens: Screens::parse(&r.get::<String, _>("screens")).unwrap_or(Screens::None),
+        created_at: ts("created_at"),
+        modified_at: ts("modified_at"),
+    }))
+}
+
+/// Last writer wins by `mod` (the iPhone's on a tie); of two rules for the
+/// same thing (kind and value), the later stays and the other becomes a gone.
+async fn apply_rule(tx: &mut SqliteConnection, peer: &str, x: &p::RuleSyncItem) -> Result<bool, String> {
+    let Some(incoming) = rule_from_wire(x) else { return Ok(false) };
+    if is_gone(tx, "rule", &incoming.sync_id).await? {
+        return Ok(false);
+    }
+    let local = rule_row(tx, &incoming.sync_id).await?;
+    let candidate = match &local {
+        Some(l) => {
+            if incoming.modified_at < l.modified_at {
+                return Ok(false);
+            }
+            let c = Rule { id: l.id.clone(), created_at: l.created_at, ..incoming.clone() };
+            if c == *l {
+                return Ok(false);
+            }
+            c
+        }
+        None => Rule { id: uuid::Uuid::new_v4().to_string(), ..incoming.clone() },
+    };
+    set_apply(tx, peer, x.modified).await?;
+    let twin = {
+        let sql = "SELECT sync_id, modified_at FROM autorecord_rules WHERE kind = ? AND value = ? AND sync_id != ?";
+        sqlx::query_as::<_, (String, String)>(sql)
+            .bind(candidate.kind.as_str())
+            .bind(&candidate.value)
+            .bind(&candidate.sync_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(err("Couldn't read a rule"))?
+    };
+    if let Some((twin_id, twin_mod)) = twin {
+        let twin_mod = autorecord::store::parse_ts(&twin_mod);
+        let twin_stays = twin_mod > candidate.modified_at || (twin_mod == candidate.modified_at && twin_id <= candidate.sync_id);
+        if twin_stays {
+            if local.is_some() {
+                sqlx::query("DELETE FROM autorecord_rules WHERE sync_id = ?")
+                    .bind(&candidate.sync_id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(err("Couldn't remove a rule"))?;
+            }
+            gone_to_peer(tx, "rule", &candidate.sync_id).await?;
+            resend(tx, "rule", &twin_id).await?;
+            return Ok(true);
+        }
+        sqlx::query("DELETE FROM autorecord_rules WHERE sync_id = ?")
+            .bind(&twin_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(err("Couldn't remove a rule"))?;
+    }
+    if local.is_none() {
+        let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM autorecord_rules")
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(err("Couldn't read a rule"))?;
+        if n >= autorecord::MAX_RULES as i64 {
+            return Ok(false);
+        }
+    }
+    let sql = if local.is_some() {
+        "UPDATE autorecord_rules SET id = ?, sync_id = ?, kind = ?, value = ?, label = ?, action = ?, record_on = ?, screens = ?, \
+         created_at = ?, modified_at = ? WHERE sync_id = ?"
+    } else {
+        "INSERT INTO autorecord_rules (id, sync_id, kind, value, label, action, record_on, screens, created_at, modified_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    };
+    let mut q = sqlx::query(sql)
+        .bind(&candidate.id)
+        .bind(&candidate.sync_id)
+        .bind(candidate.kind.as_str())
+        .bind(&candidate.value)
+        .bind(&candidate.label)
+        .bind(candidate.action.as_str())
+        .bind(candidate.record_on.as_str())
+        .bind(candidate.screens.as_str())
+        .bind(autorecord::store::ts(candidate.created_at))
+        .bind(autorecord::store::ts(candidate.modified_at));
+    if local.is_some() {
+        q = q.bind(&candidate.sync_id);
+    }
+    q.execute(&mut *tx).await.map_err(err("Couldn't save a rule"))?;
+    Ok(true)
 }

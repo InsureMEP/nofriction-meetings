@@ -49,6 +49,8 @@ export interface TodayView {
     error: string | null;
     /** The other attendees of each item's event, by item id */
     people?: Record<string, Attendee[]>;
+    /** Today syncs with an iPhone (E2): Record on offers the other devices */
+    paired?: boolean;
 }
 
 /** A standing rule (`autorecord::Rule`). */
@@ -184,6 +186,10 @@ export function missedReason(item: PlanItem, items: PlanItem[] = []): string {
 
 const DEVICE: Record<RecordOn, string> = { mac: "your Mac", iphone: "iPhone", watch: "Apple Watch" };
 
+/** "Records on iPhone": a ticked item another device records (Today sync, §5.4). */
+export function recordsOnLabel(item: PlanItem): string {
+    return item.state === "planned" && item.record && item.record_on !== "mac" ? `Records on ${DEVICE[item.record_on]}` : "";
+}
 /** The state line ("" while planned). */
 export function stateLabel(item: PlanItem, items: PlanItem[] = []): string {
     switch (item.state) {
@@ -427,6 +433,12 @@ export function seriesValue(item: PlanItem): string | null {
     return m ? m[1] : item.event_id;
 }
 
+/** Record on with Today sync (§5.4); only the device named records it. */
+export const RECORD_ON_CHOICES: readonly { value: RecordOn; label: string }[] = [
+    { value: "mac", label: "This Mac" },
+    { value: "iphone", label: "iPhone" },
+    { value: "watch", label: "Apple Watch" },
+];
 export const SCREENS_CHOICES: readonly { value: Screens; label: string }[] = [
     { value: "none", label: "None" },
     { value: "whole", label: "Whole screen" },

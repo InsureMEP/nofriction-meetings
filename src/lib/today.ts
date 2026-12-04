@@ -10,6 +10,7 @@ import type {
     KeepResult,
     LoginStatus,
     PlanItem,
+    RecordOn,
     Rule,
     RuleInput,
     Screens,
@@ -36,6 +37,8 @@ export interface RecordingStarted {
 /** What can be changed on one of today's meetings. */
 export interface ItemPatch {
     record?: boolean;
+    /** Another device needs Today sync (paired, Pro): else `INVALID: record_on` / `PRO_REQUIRED:sync:` */
+    record_on?: RecordOn;
     screens?: Screens;
     kind?: string;
     /** null or "" clears it */

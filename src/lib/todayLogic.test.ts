@@ -26,6 +26,8 @@ import {
     splitAlwaysOn,
     startedByLine,
     stateLabel,
+    recordsOnLabel,
+    RECORD_ON_CHOICES,
     timeLabel,
     timeRange,
     todayErrorLine,
@@ -68,6 +70,15 @@ test("why an item is ticked uses the spec's words (§4)", () => {
     assert.equal(whyLabel("call_link"), "Has a call link");
     assert.equal(whyLabel("picked"), "You picked it");
     assert.equal(whyLabel("none"), "");
+});
+
+test("a ticked item another device records says so (§5.4)", () => {
+    const p = item("p", "09:00", "10:00");
+    assert.equal(recordsOnLabel(p), "");
+    assert.equal(recordsOnLabel({ ...p, record_on: "iphone" }), "Records on iPhone");
+    assert.equal(recordsOnLabel({ ...p, record_on: "watch", record: false }), "");
+    assert.equal(recordsOnLabel({ ...p, record_on: "watch", state: "recorded" }), "");
+    assert.deepEqual(RECORD_ON_CHOICES.map((c) => c.value), ["mac", "iphone", "watch"]);
 });
 
 test("states and Missed reasons (§5.2, §11)", () => {

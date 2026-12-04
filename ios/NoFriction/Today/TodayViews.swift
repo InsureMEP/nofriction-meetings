@@ -24,16 +24,31 @@ enum TodayLabels {
         switch item.itemState {
         case .planned: nil
         case .recording: "Recording now"
-        case .recorded: item.meetingID == nil ? "Recorded" : "Recorded · open it in Recordings"
+        case .recorded: recorded(item)
         case .missed: "Missed · " + (item.reason.flatMap(TodayPlan.MissReason.init(rawValue:))?.label ?? "Not recorded")
         case .canceled: "Canceled"
         }
     }
 
+    /// "Recorded on your Mac" for an item another device recorded (synced, E2)
+    private static func recorded(_ item: PlanItem) -> String {
+        if let on = TodayPlan.RecordOn(rawValue: item.recordOn), on != TodayStore.device {
+            return "Recorded on \(device(on).lowercasedFirst)"
+        }
+        return item.meetingID == nil ? "Recorded" : "Recorded · open it in Recordings"
+    }
     static func time(_ item: PlanItem) -> String {
         "\(item.startAt.formatted(date: .omitted, time: .shortened)) – \(item.endAt.formatted(date: .omitted, time: .shortened))"
     }
 
+    static func screens(_ s: TodayPlan.Screens) -> String {
+        switch s {
+        case .none: "None"
+        case .ask: "Ask me"
+        case .whole: "Whole screen"
+        case .window: "Meeting window"
+        }
+    }
     static func device(_ on: TodayPlan.RecordOn) -> String {
         switch on {
         case .iphone: DeviceName.current == "iPad" ? "iPad" : "iPhone"
@@ -43,6 +58,10 @@ enum TodayLabels {
     }
 }
 
+private extension String {
+    /// "Your Mac" → "your Mac" in the middle of a sentence; "iPhone" stays
+    var lowercasedFirst: String { hasPrefix("Your ") ? "your " + dropFirst(5) : self }
+}
 /// The Record tab's Today card: the next meetings, each with Record.
 struct TodayCard: View {
     @Environment(TodayStore.self) private var today
@@ -107,7 +126,11 @@ struct TodayRow: View {
                 if let line = TodayLabels.state(item) ?? TodayLabels.why(item) {
                     Text(line).font(.caption).foregroundStyle(item.itemState == .missed ? Theme.accent : .secondary)
                 }
-                if item.itemState == .planned, today.usuallyOnMac(item) {
+                if item.itemState == .planned, item.record, today.paired, item.recordOn != TodayStore.device.rawValue {
+                    // Today syncs: only the device named records it
+                    Text("Records on \(TodayLabels.device(TodayPlan.RecordOn(rawValue: item.recordOn) ?? .mac).lowercasedFirst)")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else if item.itemState == .planned, !today.paired, today.usuallyOnMac(item) {
                     Text("Usually recorded on your Mac").font(.caption).foregroundStyle(.secondary)
                 }
                 if let error { Text(error).font(.caption).foregroundStyle(Theme.recording) }
@@ -188,20 +211,28 @@ struct TodayItemSheet: View {
                 }
                 Section {
                     Toggle("Record", isOn: bind(\.record) { .init(record: $0) })
-                    if AlwaysOnController.watchListeningAvailable, watch.isPaired, watch.isWatchAppInstalled {
-                        Picker("Record on", selection: Binding(get: { TodayPlan.RecordOn(rawValue: item.recordOn) ?? .iphone },
-                                                               set: { apply(.init(recordOn: $0)) })) {
+                    let withWatch = AlwaysOnController.watchListeningAvailable && watch.isPaired && watch.isWatchAppInstalled
+                    let recordOn = TodayPlan.RecordOn(rawValue: item.recordOn) ?? .iphone
+                    // Your Mac only when Today syncs with it (§5.4)
+                    if withWatch || today.paired {
+                        Picker("Record on", selection: Binding(get: { recordOn }, set: { apply(.init(recordOn: $0)) })) {
+                            if today.paired { Text(TodayLabels.device(.mac)).tag(TodayPlan.RecordOn.mac) }
                             Text(TodayLabels.device(.iphone)).tag(TodayPlan.RecordOn.iphone)
-                            Text("Apple Watch").tag(TodayPlan.RecordOn.watch)
+                            if withWatch { Text("Apple Watch").tag(TodayPlan.RecordOn.watch) }
                         }
                     }
-                    Picker("Screens", selection: Binding(get: { TodayPlan.Screens(rawValue: item.screens) ?? TodayPlan.Screens.none },
-                                                         set: { apply(.init(screens: $0)) })) {
-                        Text("None").tag(TodayPlan.Screens.none)
-                        Text("Ask me").tag(TodayPlan.Screens.ask)
+                    if recordOn != .watch {
+                        Picker("Screens", selection: Binding(get: { TodayPlan.Screens(rawValue: item.screens) ?? TodayPlan.Screens.none },
+                                                             set: { apply(.init(screens: $0)) })) {
+                            ForEach(TodayStore.screens(for: recordOn), id: \.self) { Text(TodayLabels.screens($0)).tag($0) }
+                        }
                     }
                 } footer: {
-                    Text("It records the microphone by itself when the app is open or Always on is listening; otherwise a notification asks for one tap. Ask me offers Capture screen when it starts.")
+                    if TodayPlan.RecordOn(rawValue: item.recordOn) == .mac {
+                        Text("Your Mac records it; this iPhone doesn't. Only the device named records it once the two have synced today.")
+                    } else {
+                        Text("It records the microphone by itself when the app is open or Always on is listening; otherwise a notification asks for one tap. Ask me offers Capture screen when it starts.")
+                    }
                 }
                 .disabled(item.itemState != .planned)
                 Section {

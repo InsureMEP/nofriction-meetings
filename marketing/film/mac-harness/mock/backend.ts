@@ -819,6 +819,8 @@ const todayView = () => {
         more: todayEnabled ? Math.max(0, (TODAY_N ?? 0) - TODAY_ALL.length) : 0,
         error: null,
         people,
+        // ?paired=1: Today syncs with an iPhone (Record on shows)
+        paired: flags.get("paired") === "1",
     };
 };
 // The recorded Today item's recording says it recorded by itself
@@ -1157,6 +1159,10 @@ function handle(cmd: string, args: Args): unknown {
                 if (it.record) it.why = "picked";
             }
             if (p.screens) it.screens = p.screens;
+            if (p.record_on) {
+                if (p.record_on !== "mac" && flags.get("paired") !== "1") throw "INVALID: record_on";
+                it.record_on = p.record_on;
+            }
             if (p.kind) it.recording_kind = p.kind;
             if (p.notebook !== undefined) it.notebook = p.notebook || null;
             it.user_set = true;

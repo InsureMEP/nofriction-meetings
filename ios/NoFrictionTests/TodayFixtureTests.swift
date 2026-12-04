@@ -57,7 +57,7 @@ final class TodayFixtureTests: XCTestCase {
         let bundle = Bundle(for: TodayFixtureTests.self)
         let urls = (bundle.urls(forResourcesWithExtension: "json", subdirectory: "TodayFixtures") ?? [])
         let names = Set(urls.map { $0.deletingPathExtension().lastPathComponent })
-        XCTAssertEqual(names, ["plan_due", "event_key", "make_plan", "due_action", "advance", "conversation_clock", "quiet_hours"],
+        XCTAssertEqual(names, ["plan_due", "event_key", "make_plan", "due_action", "advance", "conversation_clock", "quiet_hours", "sync_merge"],
                        "a new fixture needs a replay here")
     }
 
@@ -130,6 +130,34 @@ final class TodayFixtureTests: XCTestCase {
             let legal = (try? TodayPlan.advance(from, to: to)) != nil
             XCTAssertEqual(legal, c["legal"] as? Bool, "\(from) → \(to)")
         }
+    }
+
+    /// Today sync (§9): the merge of two copies of an item, as on the Mac
+    func testSyncMerge() throws {
+        let all = try XCTUnwrap(JSONSerialization.jsonObject(with: try fixture("sync_merge")) as? [String: Any])
+        let merges = try XCTUnwrap(all["merge"] as? [[String: Any]])
+        XCTAssertFalse(merges.isEmpty)
+        for c in merges {
+            let name = c["name"] as? String ?? "?"
+            let local = try decode(TodayPlan.Item.self, c["local"])
+            let incoming = try decode(TodayPlan.Item.self, c["incoming"])
+            let expected = try decode(TodayPlan.Item.self, c["expected"])
+            XCTAssertEqual(TodayPlan.mergeSynced(local, incoming, incomingWinsTie: c["incoming_wins_tie"] as? Bool ?? false), expected, name)
+        }
+        let states = try XCTUnwrap(all["states"] as? [[String: Any]])
+        XCTAssertEqual(states.count, 50)
+        for c in states {
+            let l = try XCTUnwrap(TodayPlan.ItemState(rawValue: c["local"] as? String ?? ""))
+            let i = try XCTUnwrap(TodayPlan.ItemState(rawValue: c["incoming"] as? String ?? ""))
+            let got = TodayPlan.mergeState(l, i, incomingNewer: c["incoming_newer"] as? Bool ?? false)
+            XCTAssertEqual(got.rawValue, c["expected"] as? String, "\(l) + \(i)")
+        }
+        for c in try XCTUnwrap(all["duplicates"] as? [[String: Any]]) {
+            let a = try decode(TodayPlan.Item.self, c["a"]), b = try decode(TodayPlan.Item.self, c["b"])
+            XCTAssertEqual(TodayPlan.keepsFirst(a, b), c["keeps_first"] as? Bool, "\(a.syncID) vs \(b.syncID)")
+        }
+        XCTAssertEqual(TodayPlan.keepFromDay("2026-12-03"), "2026-11-03")
+        XCTAssertNil(TodayPlan.keepFromDay("nope"))
     }
 
     func testConversationClock() throws {

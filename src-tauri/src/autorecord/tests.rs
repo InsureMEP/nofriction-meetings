@@ -1185,6 +1185,229 @@ fn state_only_moves_forward() {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+// Today across devices (§9): the sync merge
+// ═══════════════════════════════════════════════════════════════════════════
+
+fn synced(id: &str, mod_at: &str, state: ItemState) -> PlanItem {
+    let mut it = due_item(id, "2026-12-03T17:00:00Z", "2026-12-03T18:00:00Z");
+    it.sync_id = format!("00000000-0000-4000-8000-0000000000{}", id);
+    it.state = state;
+    it.modified_at = t(mod_at);
+    it
+}
+
+#[derive(Serialize)]
+struct SyncMergeCase {
+    name: &'static str,
+    local: PlanItem,
+    incoming: PlanItem,
+    incoming_wins_tie: bool,
+    expected: PlanItem,
+}
+
+fn sync_merge_cases() -> Vec<SyncMergeCase> {
+    let mut cases = Vec::new();
+    let mut push = |name, local: PlanItem, incoming: PlanItem, tie| {
+        let expected = merge_synced(&local, &incoming, tie);
+        cases.push(SyncMergeCase {
+            name,
+            local,
+            incoming,
+            incoming_wins_tie: tie,
+            expected,
+        });
+    };
+    // A newer edit from the other device wins; the id and event id stay ours
+    let local = synced("a1", "2026-12-03T08:00:00Z", ItemState::Planned);
+    let mut incoming = local.clone();
+    incoming.id = "theirs".into();
+    incoming.event_id = Some("THEIR-EVENT".into());
+    incoming.record = false;
+    incoming.user_set = true;
+    incoming.record_on = RecordOn::Iphone;
+    incoming.modified_at = t("2026-12-03T09:00:00Z");
+    push("newer_edit_wins", local.clone(), incoming.clone(), true);
+    // An older copy loses
+    let mut older = incoming.clone();
+    older.modified_at = t("2026-12-03T07:00:00Z");
+    push("older_edit_loses", local.clone(), older, true);
+    // A tie: the iPhone's copy wins (the Mac passes true, the iPhone false)
+    let mut tie = incoming.clone();
+    tie.modified_at = local.modified_at;
+    push(
+        "tie_mac_takes_the_iphones",
+        local.clone(),
+        tie.clone(),
+        true,
+    );
+    push("tie_iphone_keeps_its_own", local.clone(), tie, false);
+    // A newer copy that says planned never moves a recording item back
+    let mut recording = synced("a1", "2026-12-03T17:01:00Z", ItemState::Recording);
+    recording.meeting_id = Some("7c1e1b2a-3f4d-4e5f-8a9b-0c1d2e3f4a5b".into());
+    let mut planned_newer = synced("a1", "2026-12-03T17:05:00Z", ItemState::Planned);
+    planned_newer.screens = Screens::Whole;
+    push(
+        "state_never_moves_back",
+        recording.clone(),
+        planned_newer,
+        true,
+    );
+    // An older copy that recorded it moves it forward, with its recording
+    let mut recorded_older = synced("a1", "2026-12-03T07:30:00Z", ItemState::Recorded);
+    recorded_older.meeting_id = Some("7c1e1b2a-3f4d-4e5f-8a9b-0c1d2e3f4a5b".into());
+    push(
+        "state_moves_forward_whatever_mod_says",
+        local.clone(),
+        recorded_older,
+        true,
+    );
+    // Missed with its reason
+    let mut missed = synced("a1", "2026-12-03T07:00:00Z", ItemState::Missed);
+    missed.reason = Some(MissReason::BusyUser);
+    push("missed_keeps_its_reason", local.clone(), missed, false);
+    // Canceled and planned reach each other: the newer one decides
+    let canceled = synced("a1", "2026-12-03T10:00:00Z", ItemState::Canceled);
+    push("canceled_newer", local.clone(), canceled.clone(), false);
+    push(
+        "planned_newer_than_canceled",
+        canceled,
+        local.clone(),
+        false,
+    );
+    cases
+}
+
+#[test]
+fn sync_merge_rules() {
+    let cases = sync_merge_cases();
+    let get = |n: &str| cases.iter().find(|c| c.name == n).unwrap();
+    let c = get("newer_edit_wins");
+    assert_eq!(
+        (c.expected.record, c.expected.user_set, c.expected.record_on),
+        (false, true, RecordOn::Iphone)
+    );
+    assert_eq!(
+        (c.expected.id.as_str(), c.expected.event_id.as_deref()),
+        ("a1", Some("EV-a1"))
+    );
+    assert!(get("older_edit_loses").expected.record);
+    assert!(!get("tie_mac_takes_the_iphones").expected.record);
+    assert!(get("tie_iphone_keeps_its_own").expected.record);
+    let c = get("state_never_moves_back");
+    assert_eq!(c.expected.state, ItemState::Recording);
+    assert_eq!(
+        c.expected.screens,
+        Screens::Whole,
+        "the newer copy's other fields still win"
+    );
+    assert!(
+        c.expected.meeting_id.is_some(),
+        "a recording link is never lost"
+    );
+    let c = get("state_moves_forward_whatever_mod_says");
+    assert_eq!(c.expected.state, ItemState::Recorded);
+    assert_eq!(
+        c.expected.modified_at, c.local.modified_at,
+        "mod is the later of the two"
+    );
+    assert!(c.expected.meeting_id.is_some());
+    assert_eq!(
+        get("missed_keeps_its_reason").expected.reason,
+        Some(MissReason::BusyUser)
+    );
+    assert_eq!(get("canceled_newer").expected.state, ItemState::Canceled);
+    assert_eq!(
+        get("planned_newer_than_canceled").expected.state,
+        ItemState::Canceled,
+        "the canceled copy is newer"
+    );
+
+    // merge_state over every pair: never to a state the other can't reach
+    for local in STATES {
+        for incoming in STATES {
+            for newer in [false, true] {
+                let got = merge_state(local, incoming, newer);
+                assert!(got == local || got == incoming);
+                if got != local {
+                    assert!(
+                        reachable(local, got) || !reachable(got, local),
+                        "{:?} + {:?} → {:?}",
+                        local,
+                        incoming,
+                        got
+                    );
+                }
+            }
+        }
+    }
+    assert!(reachable(ItemState::Planned, ItemState::Recorded));
+    assert!(!reachable(ItemState::Recorded, ItemState::Planned));
+    assert!(!reachable(ItemState::Missed, ItemState::Recorded));
+    assert_eq!(
+        merge_state(ItemState::Recorded, ItemState::Planned, true),
+        ItemState::Recorded
+    );
+    assert_eq!(
+        merge_state(ItemState::Planned, ItemState::Recording, false),
+        ItemState::Recording
+    );
+    assert_eq!(
+        merge_state(ItemState::Recorded, ItemState::Missed, true),
+        ItemState::Recorded
+    );
+    assert_eq!(
+        merge_state(ItemState::Missed, ItemState::Recorded, false),
+        ItemState::Recorded
+    );
+
+    // Duplicates: the hand-set one, else the later, else the smaller sync id
+    let a = synced("b1", "2026-12-03T08:00:00Z", ItemState::Planned);
+    let mut b = synced("b2", "2026-12-03T09:00:00Z", ItemState::Planned);
+    assert!(!keeps_first(&a, &b) && keeps_first(&b, &a));
+    let mut a2 = a.clone();
+    a2.user_set = true;
+    assert!(keeps_first(&a2, &b) && !keeps_first(&b, &a2));
+    b.modified_at = a.modified_at;
+    assert!(
+        keeps_first(&a, &b) && !keeps_first(&b, &a),
+        "same mod: the smaller sync id"
+    );
+    assert_eq!(keep_from_day("2026-12-03").as_deref(), Some("2026-11-03"));
+    assert_eq!(keep_from_day("nope"), None);
+}
+
+#[derive(Serialize)]
+struct DuplicateCase {
+    a: PlanItem,
+    b: PlanItem,
+    keeps_first: bool,
+}
+
+fn duplicate_cases() -> Vec<DuplicateCase> {
+    let a = synced("b1", "2026-12-03T08:00:00Z", ItemState::Planned);
+    let b = synced("b2", "2026-12-03T09:00:00Z", ItemState::Planned);
+    let mut hand = a.clone();
+    hand.user_set = true;
+    let mut same = b.clone();
+    same.modified_at = a.modified_at;
+    [
+        (a.clone(), b.clone()),
+        (b.clone(), a.clone()),
+        (hand.clone(), b.clone()),
+        (b, hand),
+        (a.clone(), same.clone()),
+        (same, a),
+    ]
+    .into_iter()
+    .map(|(a, b)| DuplicateCase {
+        keeps_first: keeps_first(&a, &b),
+        a,
+        b,
+    })
+    .collect()
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 // ConversationClock and quiet hours (always_on.rs) fixtures
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -1537,6 +1760,16 @@ fn golden_today_fixtures() {
         ("advance.json", pretty(&advance_cases)),
         ("conversation_clock.json", pretty(&clock)),
         ("quiet_hours.json", pretty(&quiet_cases())),
+        (
+            "sync_merge.json",
+            pretty(&json!({
+                "merge": sync_merge_cases(),
+                "states": STATES.iter().flat_map(|l| STATES.iter().flat_map(move |i| [false, true].map(|n| json!({
+                    "local": l, "incoming": i, "incoming_newer": n, "expected": merge_state(*l, *i, n)
+                })))).collect::<Vec<_>>(),
+                "duplicates": duplicate_cases(),
+            })),
+        ),
     ];
     let dir = fixtures_dir();
     let force = std::env::var("NF_WRITE_TODAY_FIXTURES").is_ok();

@@ -17,6 +17,12 @@ enum SyncWire {
     /// Bytes per `blob` message
     static let blobChunk = 256 << 10
     static let serviceType = "_nofriction._tcp"
+    /// Capability in `hello` / `welcome`: Today's `plan` and `rule` items
+    /// sync. A version without it never gets them (an older parser fails a
+    /// whole batch on an item kind it doesn't know).
+    static let capToday = "today"
+    /// Every item kind this version knows; others are skipped
+    static let knownKinds: Set<String> = ["recording", "line", "edit", "strike", "notes", "mark", "ref", "topic", "screen", "gone", "plan", "rule"]
 }
 
 // MARK: - JSON values with a canonical writer
@@ -186,6 +192,44 @@ struct RecordingItem: Equatable, Sendable {
     var cal: SyncCalendar?
     var people: [SyncPerson]
     var modified: Int64
+    /// `today` | `up_next` | `always_on`; nil = the owner. Older versions ignore it.
+    var startedBy: String? = nil
+}
+
+/// A Today plan item (docs/AUTO_RECORDING.md §9): the stored snake_case
+/// values, `start`/`end` in ms.
+struct PlanSyncItem: Equatable, Sendable {
+    var syncID: String
+    var day: String
+    var eventKey: String
+    var title: String
+    var start: Int64
+    var end: Int64
+    var meetingURL: String?
+    var record: Bool
+    var recordOn: String
+    var screens: String
+    var why: String
+    var userSet: Bool
+    var kind: String?
+    var notebook: String?
+    var state: String
+    var reason: String?
+    /// The recording it made (its sync id)
+    var recording: String?
+    var modified: Int64
+}
+
+/// A standing Today rule (E1).
+struct RuleSyncItem: Equatable, Sendable {
+    var syncID: String
+    var kind: String
+    var value: String
+    var label: String
+    var action: String
+    var recordOn: String
+    var screens: String
+    var modified: Int64
 }
 
 struct LineItem: Equatable, Sendable {
@@ -286,6 +330,8 @@ enum SyncItem: Equatable, Sendable {
     case topic(TopicItem)
     case screen(ScreenItem)
     case gone(GoneItem)
+    case plan(PlanSyncItem)
+    case rule(RuleSyncItem)
 
     var isRemoval: Bool {
         switch self {
@@ -307,6 +353,9 @@ enum SyncItem: Equatable, Sendable {
         case .ref: 7
         case .topic: 8
         case .screen: 9
+        // After the recordings a plan item names
+        case .plan: 10
+        case .rule: 11
         }
     }
 
@@ -335,6 +384,8 @@ enum SyncItem: Equatable, Sendable {
         case .topic(let x): x.id
         case .screen(let x): x.id
         case .gone(let x): x.id
+        case .plan(let x): x.syncID
+        case .rule(let x): x.syncID
         }
     }
 
@@ -351,6 +402,7 @@ enum SyncItem: Equatable, Sendable {
                 return po.value
             }))
             o.set("mod", r.modified)
+            o.set("startedBy", r.startedBy)
         case .line(let l):
             o.set("k", "line"); o.set("id", l.id); o.set("rec", l.rec); o.set("text", l.text); o.set("at", l.at)
             o.set("dur", l.dur); o.set("speaker", l.speaker); o.set("src", l.src)
@@ -376,6 +428,15 @@ enum SyncItem: Equatable, Sendable {
             o.set("src", x.src); o.set("ext", x.ext); o.set("size", x.size); o.set("sha", x.sha)
         case .gone(let g):
             o.set("k", "gone"); o.set("entity", g.entity); o.set("id", g.id); o.set("rec", g.rec)
+        case .plan(let x):
+            o.set("k", "plan"); o.set("sync_id", x.syncID); o.set("day", x.day); o.set("event_key", x.eventKey); o.set("title", x.title)
+            o.set("start", x.start); o.set("end", x.end); o.set("meeting_url", x.meetingURL); o.set("record", x.record)
+            o.set("record_on", x.recordOn); o.set("screens", x.screens); o.set("why", x.why); o.set("user_set", x.userSet)
+            o.set("kind", x.kind); o.set("notebook", x.notebook); o.set("state", x.state); o.set("reason", x.reason)
+            o.set("recording", x.recording); o.set("mod", x.modified)
+        case .rule(let x):
+            o.set("k", "rule"); o.set("sync_id", x.syncID); o.set("kind", x.kind); o.set("value", x.value); o.set("label", x.label)
+            o.set("action", x.action); o.set("record_on", x.recordOn); o.set("screens", x.screens); o.set("mod", x.modified)
         }
         return o.value
     }
@@ -390,7 +451,8 @@ enum SyncItem: Equatable, Sendable {
             }
             self = .recording(RecordingItem(id: try s("id"), title: try s("title"), started: try i("started"), ended: j["ended"]?.int,
                                             kind: try s("kind"), notebook: j["notebook"]?.string, planned: j["planned"]?.int,
-                                            cal: j["cal"].map(SyncCalendar.init(json:)), people: people, modified: try i("mod")))
+                                            cal: j["cal"].map(SyncCalendar.init(json:)), people: people, modified: try i("mod"),
+                                            startedBy: j["startedBy"]?.string))
         case "line":
             self = .line(LineItem(id: try s("id"), rec: try s("rec"), text: try s("text"), at: try i("at"), dur: j["dur"]?.int,
                                   speaker: j["speaker"]?.string, src: j["src"]?.string))
@@ -415,6 +477,16 @@ enum SyncItem: Equatable, Sendable {
                                       ext: try s("ext"), size: try i("size"), sha: try s("sha")))
         case "gone":
             self = .gone(GoneItem(entity: try s("entity"), id: try s("id"), rec: j["rec"]?.string))
+        case "plan":
+            func b(_ k: String) throws -> Bool { try req(j[k]?.bool, k) }
+            self = .plan(PlanSyncItem(syncID: try s("sync_id"), day: try s("day"), eventKey: try s("event_key"), title: try s("title"),
+                                      start: try i("start"), end: try i("end"), meetingURL: j["meeting_url"]?.string, record: try b("record"),
+                                      recordOn: try s("record_on"), screens: try s("screens"), why: try s("why"), userSet: try b("user_set"),
+                                      kind: j["kind"]?.string, notebook: j["notebook"]?.string, state: try s("state"),
+                                      reason: j["reason"]?.string, recording: j["recording"]?.string, modified: try i("mod")))
+        case "rule":
+            self = .rule(RuleSyncItem(syncID: try s("sync_id"), kind: try s("kind"), value: try s("value"), label: try s("label"),
+                                      action: try s("action"), recordOn: try s("record_on"), screens: try s("screens"), modified: try i("mod")))
         case let other:
             throw SyncWireError.malformed("item \(other)")
         }
@@ -428,10 +500,11 @@ enum SyncPhase: String, Sendable { case removals, changes }
 enum SyncMessage: Equatable, Sendable {
     case pair(code: String, deviceID: String, name: String)
     case paired(deviceID: String, name: String, secret: String)
-    case hello(deviceID: String, nonce: String)
+    /// `caps`: what this iPhone syncs beyond version 1 (`SyncWire.capToday`)
+    case hello(deviceID: String, nonce: String, caps: [String] = [])
     case challenge(nonce: String, proof: String)
     case auth(proof: String)
-    case welcome(deviceID: String, name: String)
+    case welcome(deviceID: String, name: String, caps: [String] = [])
     case batch(phase: SyncPhase, items: [SyncItem], last: Bool, upto: Int64?)
     case pull(since: Int64)
     case applied(retry: [String], want: [String] = [])
@@ -449,14 +522,16 @@ enum SyncMessage: Equatable, Sendable {
             o.set("t", "pair"); o.set("code", code); o.set("device_id", id); o.set("name", name)
         case .paired(let id, let name, let secret):
             o.set("t", "paired"); o.set("device_id", id); o.set("name", name); o.set("secret", secret)
-        case .hello(let id, let nonce):
+        case .hello(let id, let nonce, let caps):
             o.set("t", "hello"); o.set("device_id", id); o.set("nonce", nonce)
+            if !caps.isEmpty { o.set("caps", .array(caps.map { .string($0) })) }
         case .challenge(let nonce, let proof):
             o.set("t", "challenge"); o.set("nonce", nonce); o.set("proof", proof)
         case .auth(let proof):
             o.set("t", "auth"); o.set("proof", proof)
-        case .welcome(let id, let name):
+        case .welcome(let id, let name, let caps):
             o.set("t", "welcome"); o.set("device_id", id); o.set("name", name)
+            if !caps.isEmpty { o.set("caps", .array(caps.map { .string($0) })) }
         case .batch(let phase, let items, let last, let upto):
             o.set("t", "batch"); o.set("phase", phase.rawValue); o.set("items", .array(items.map(\.json)))
             o.set("last", last); o.set("upto", upto)
@@ -499,13 +574,15 @@ enum SyncMessage: Equatable, Sendable {
         switch try s("t") {
         case "pair": return .pair(code: try s("code"), deviceID: try s("device_id"), name: try s("name"))
         case "paired": return .paired(deviceID: try s("device_id"), name: try s("name"), secret: try s("secret"))
-        case "hello": return .hello(deviceID: try s("device_id"), nonce: try s("nonce"))
+        case "hello": return .hello(deviceID: try s("device_id"), nonce: try s("nonce"), caps: (j["caps"]?.array ?? []).compactMap(\.string))
         case "challenge": return .challenge(nonce: try s("nonce"), proof: try s("proof"))
         case "auth": return .auth(proof: try s("proof"))
-        case "welcome": return .welcome(deviceID: try s("device_id"), name: try s("name"))
+        case "welcome": return .welcome(deviceID: try s("device_id"), name: try s("name"), caps: (j["caps"]?.array ?? []).compactMap(\.string))
         case "batch":
             guard let phase = SyncPhase(rawValue: try s("phase")) else { throw SyncWireError.malformed("phase") }
-            return .batch(phase: phase, items: try req(j["items"]?.array, "items").map(SyncItem.init(json:)),
+            // An item kind from a newer version is skipped; a known one that is malformed fails the batch
+            let known = try req(j["items"]?.array, "items").filter { SyncWire.knownKinds.contains($0["k"]?.string ?? "") }
+            return .batch(phase: phase, items: try known.map(SyncItem.init(json:)),
                           last: try req(j["last"]?.bool, "last"), upto: j["upto"]?.int)
         case "pull": return .pull(since: try req(j["since"]?.int, "since"))
         case "applied": return .applied(retry: (j["retry"]?.array ?? []).compactMap(\.string), want: (j["want"]?.array ?? []).compactMap(\.string))

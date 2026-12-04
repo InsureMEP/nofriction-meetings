@@ -20,6 +20,10 @@ pub const BATCH_MAX: usize = 500;
 pub const MAX_BLOB: usize = 16 << 20;
 /// Bytes per `blob` message
 pub const BLOB_CHUNK: usize = 256 << 10;
+/// Capability in `hello` / `welcome`: this device syncs Today's `plan` and
+/// `rule` items. A version without it never gets them (older parsers fail a
+/// whole batch on an item kind they don't know).
+pub const CAP_TODAY: &str = "today";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Messages
@@ -39,13 +43,27 @@ pub enum Msg {
     Pair { code: String, device_id: String, name: String },
     /// Mac → iPhone: the shared secret (base64), sent once over the pinned channel
     Paired { device_id: String, name: String, secret: String },
-    /// iPhone → Mac, first message of a sync session
-    Hello { device_id: String, nonce: String },
+    /// iPhone → Mac, first message of a sync session. `caps`: what this
+    /// iPhone syncs beyond version 1 ([`CAP_TODAY`]); older Macs ignore it.
+    Hello {
+        device_id: String,
+        nonce: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        caps: Vec<String>,
+    },
     Challenge { nonce: String, proof: String },
     Auth { proof: String },
-    Welcome { device_id: String, name: String },
+    /// `caps`: what this Mac syncs beyond version 1; older iPhones ignore it.
+    Welcome {
+        device_id: String,
+        name: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        caps: Vec<String>,
+    },
     Batch {
         phase: Phase,
+        /// Items of a kind this version doesn't know are skipped
+        #[serde(deserialize_with = "known_items")]
         items: Vec<Item>,
         last: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -114,6 +132,23 @@ pub enum Item {
     Topic(TopicItem),
     Screen(ScreenItem),
     Gone(GoneItem),
+    /// One meeting of a day's Today plan (docs/AUTO_RECORDING.md §9)
+    Plan(PlanSyncItem),
+    /// A standing Today rule
+    Rule(RuleSyncItem),
+}
+
+/// Every `k` this version knows.
+pub const KNOWN_KINDS: &[&str] = &["recording", "line", "edit", "strike", "notes", "mark", "ref", "topic", "screen", "gone", "plan", "rule"];
+
+/// A batch's items, without the ones whose `k` this version doesn't know (a
+/// newer peer's kinds). A known item that is malformed still fails the batch.
+fn known_items<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Item>, D::Error> {
+    let raw: Vec<serde_json::Value> = Vec::deserialize(d)?;
+    raw.into_iter()
+        .filter(|v| v.get("k").and_then(|k| k.as_str()).is_some_and(|k| KNOWN_KINDS.contains(&k)))
+        .map(|v| serde_json::from_value(v).map_err(serde::de::Error::custom))
+        .collect()
 }
 
 impl Item {
@@ -136,6 +171,9 @@ impl Item {
             Item::Ref(_) => 7,
             Item::Topic(_) => 8,
             Item::Screen(_) => 9,
+            // After the recordings a plan item names
+            Item::Plan(_) => 10,
+            Item::Rule(_) => 11,
         }
     }
 }
@@ -188,6 +226,62 @@ pub struct RecordingItem {
     pub cal: Option<Calendar>,
     #[serde(default)]
     pub people: Vec<PersonEntry>,
+    #[serde(rename = "mod")]
+    pub modified: i64,
+    /// Who started it: `today`, `up_next`, `always_on`; absent = the owner.
+    /// Older versions ignore the field.
+    #[serde(default, rename = "startedBy", skip_serializing_if = "Option::is_none")]
+    pub started_by: Option<String>,
+}
+
+/// A Today plan item (docs/AUTO_RECORDING.md §9). Strings are the stored
+/// snake_case values (`autorecord::RecordOn` etc.); `start`/`end` in ms.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlanSyncItem {
+    pub sync_id: String,
+    /// Local `YYYY-MM-DD` of the plan
+    pub day: String,
+    pub event_key: String,
+    pub title: String,
+    pub start: i64,
+    pub end: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meeting_url: Option<String>,
+    pub record: bool,
+    /// mac | iphone | watch
+    pub record_on: String,
+    /// none | whole | window | ask
+    pub screens: String,
+    pub why: String,
+    pub user_set: bool,
+    /// The recording type
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notebook: Option<String>,
+    /// planned | recording | recorded | missed | canceled
+    pub state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// The recording it made (a recording's sync id)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recording: Option<String>,
+    #[serde(rename = "mod")]
+    pub modified: i64,
+}
+
+/// A standing Today rule (E1).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RuleSyncItem {
+    pub sync_id: String,
+    /// series | person | call_link
+    pub kind: String,
+    pub value: String,
+    pub label: String,
+    /// always | never
+    pub action: String,
+    pub record_on: String,
+    pub screens: String,
     #[serde(rename = "mod")]
     pub modified: i64,
 }
@@ -312,7 +406,7 @@ pub struct TopicItem {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GoneItem {
-    /// recording | line | mark | ref | topic | notes
+    /// recording | line | mark | ref | topic | notes | screen | plan | rule
     pub entity: String,
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

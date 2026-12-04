@@ -41,7 +41,8 @@ final class TodayStore {
         var readDay: @MainActor (_ start: Date, _ end: Date) -> (events: [TodayPlan.Event], more: Int)
         var now: () -> Date
         var timeZone: () -> TimeZone
-        /// Synced with a Mac with Today across devices (E2; FEAT-005)
+        /// Today syncs with a Mac (E2: Pro, a paired Mac that syncs Today):
+        /// Record on offers the Mac and a new item's device follows §5.4
         var paired: @MainActor () -> Bool
         /// This iPhone has ever synced with a Mac ("Usually recorded on your Mac")
         var everSyncedWithMac: @MainActor () -> Bool
@@ -49,7 +50,7 @@ final class TodayStore {
         /// The plan was made with the app away: "Today: 4 meetings, 3 will record"
         var notify: @MainActor (_ title: String, _ body: String) -> Void
 
-        static func live() -> Env {
+        static func live(isPro: @escaping @MainActor () -> Bool = { false }) -> Env {
             Env(calendarAuthorized: { CalendarService.shared.isAuthorized },
                 readDay: { start, end in
                     let read = CalendarService.shared.timedEvents(from: start, to: end)
@@ -57,7 +58,7 @@ final class TodayStore {
                 },
                 now: Date.init,
                 timeZone: { .current },
-                paired: { false },
+                paired: { isPro() && SyncStore.all().contains { $0.todaySync == true } },
                 everSyncedWithMac: { SyncStore.all().contains { $0.lastSyncedAt != nil } },
                 defaults: .standard,
                 notify: { title, body in TodayScheduler.postNow(id: "today-plan", title: title, body: body) })
@@ -87,6 +88,8 @@ final class TodayStore {
     }
 
     var isEnabled: Bool { env.defaults.bool(forKey: Keys.enabled) }
+    /// Today syncs with a Mac: Record on offers it (§5.4)
+    var paired: Bool { env.paired() }
     var noticeAccepted: Bool { env.defaults.bool(forKey: Keys.noticeAccepted) }
     var today: String { TodayPlan.localDay(env.now(), timeZone: env.timeZone()) }
 
@@ -145,6 +148,12 @@ final class TodayStore {
                                          rules: fetchRules().compactMap(\.rule), existing: existing.map(\.value),
                                          ctx: ctx, newID: { UUID().uuidString })
         upsert(outcome.items, unlessChangedFrom: snapshot)
+        // Days older than 30 go, on both devices (a synced item's gone travels at the next sync, §9)
+        if let keep = TodayPlan.keepFromDay(day) {
+            for old in (try? context.fetch(FetchDescriptor<PlanItem>(predicate: #Predicate { $0.day < keep }))) ?? [] {
+                context.delete(old)
+            }
+        }
         guard (try? context.save()) != nil else {
             // No partial plan: the next trigger tries again
             context.rollback()
@@ -214,11 +223,15 @@ final class TodayStore {
             }
         }
         if let on = patch.recordOn {
-            guard on == .iphone || (on == .watch && AlwaysOnController.watchListeningAvailable) else { throw TodayError.invalid("device") }
+            guard Self.offers(on, paired: env.paired()) else { throw TodayError.invalid("device") }
             row.recordOn = on.rawValue
+            // Screens this device can't do become None (an iPhone can't capture a Mac window)
+            let screens = TodayPlan.Screens(rawValue: row.screens) ?? TodayPlan.Screens.none
+            if !Self.screens(for: on).contains(screens) { row.screens = TodayPlan.Screens.none.rawValue }
         }
         if let screens = patch.screens {
-            guard screens == .none || screens == .ask else { throw TodayError.invalid("screens") }
+            let on = TodayPlan.RecordOn(rawValue: row.recordOn) ?? Self.device
+            guard Self.screens(for: on).contains(screens) else { throw TodayError.invalid("screens") }
             row.screens = screens.rawValue
         }
         if let record = patch.record { row.record = record }
@@ -230,6 +243,31 @@ final class TodayStore {
         }
         row.modifiedAt = env.now()
         try context.save()
+        reload()
+        changed()
+    }
+
+    /// Record on choices here: this iPhone, its watch (when it can listen),
+    /// and the Mac when Today syncs with it (§5.4)
+    static func offers(_ on: TodayPlan.RecordOn, paired: Bool) -> Bool {
+        switch on {
+        case .iphone: true
+        case .watch: AlwaysOnController.watchListeningAvailable
+        case .mac: paired
+        }
+    }
+
+    /// The Screens choices of a device: the Mac's, or None / Ask me (§7.4); the watch has none
+    nonisolated static func screens(for on: TodayPlan.RecordOn) -> [TodayPlan.Screens] {
+        switch on {
+        case .mac: [.none, .whole, .window]
+        case .iphone: [.none, .ask]
+        case .watch: [.none]
+        }
+    }
+
+    /// Sync brought plan items or rules from the Mac: show them, plan the notifications again
+    func syncedChanges() {
         reload()
         changed()
     }
@@ -301,6 +339,7 @@ final class TodayStore {
         case .callLink:
             value = ""
         }
+        guard Self.offers(recordOn, paired: env.paired()) || recordOn == Self.device else { throw TodayError.invalid("rule") }
         let now = env.now()
         let kindRaw = kind.rawValue
         if let existing = (try? context.fetch(FetchDescriptor<TodayRule>(predicate: #Predicate { $0.kind == kindRaw && $0.value == value })))?.first {

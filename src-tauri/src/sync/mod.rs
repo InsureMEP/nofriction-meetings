@@ -138,7 +138,26 @@ fn notify_fn(app: &tauri::AppHandle) -> server::Notify {
     let app = app.clone();
     Arc::new(move || {
         let _ = app.emit(CHANGED_EVENT, ());
+        // Plan items and rules may have arrived
+        let _ = app.emit(crate::autorecord::CHANGED_EVENT, ());
     })
+}
+
+/// Today syncs with an iPhone (docs/AUTO_RECORDING.md §5.4, §9): sync is
+/// on, Pro is active (always in the DMG build), and a paired device has
+/// synced Today with this Mac. Then Record on offers the other devices and
+/// a new item's default device follows §5.4.
+pub async fn today_paired(pool: &Pool<Sqlite>) -> bool {
+    if store::kv_get(pool, "enabled").await.as_deref() != Some("1") || require_pro_feature(ProFeature::Sync).await.is_err() {
+        return false;
+    }
+    let Ok(devices) = store::list_devices(pool).await else { return false };
+    for d in devices {
+        if store::today_peer(pool, &d.id).await {
+            return true;
+        }
+    }
+    false
 }
 
 #[derive(Debug, Clone, Serialize)]

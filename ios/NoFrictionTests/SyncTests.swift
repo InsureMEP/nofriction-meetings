@@ -16,7 +16,8 @@ private func fixture(_ name: String) throws -> Data {
 final class SyncWireTests: XCTestCase {
     static let messages = ["pair", "paired", "hello", "challenge", "auth", "welcome", "pull", "applied", "applied_retry",
                            "applied_want", "want", "blob", "blobs_end", "blobs_end_missing", "batch_screens",
-                           "done", "error", "batch_removals", "batch_changes"]
+                           "done", "error", "batch_removals", "batch_changes",
+                           "hello_today", "welcome_today", "batch_plan", "batch_rule", "recording_started_by"]
 
     func testGoldenMessagesDecodeAndReencodeByteForByte() throws {
         for name in Self.messages {
@@ -40,6 +41,69 @@ final class SyncWireTests: XCTestCase {
         XCTAssertEqual(l.text, "Café ünïcödé 日本語 \"quoted\"\ttab")
         XCTAssertEqual(l.src, "screen")
         XCTAssertEqual(t.conf, 875)
+    }
+
+    func testGoldenTodayItemsAreReadRight() throws {
+        guard case .batch(_, let items, _, let upto) = try SyncMessage.decode(try fixture("batch_plan")) else { return XCTFail("not a batch") }
+        XCTAssertEqual(upto, 120)
+        guard case .gone(let g) = items[0], case .plan(let a) = items[1], case .plan(let b) = items[2] else { return XCTFail("\(items)") }
+        XCTAssertEqual(g.entity, "plan")
+        XCTAssertEqual(a.eventKey, "x:EXT-SERIES-1@2026-12-03T17:00Z")
+        XCTAssertEqual(a.meetingURL, "https://zoom.us/j/123?pwd=a&b=1")
+        XCTAssertEqual([a.recordOn, a.screens, a.state, a.kind], ["mac", "window", "recorded", "meeting"])
+        XCTAssertTrue(a.userSet)
+        XCTAssertEqual(a.recording, "7c1e1b2a-3f4d-4e5f-8a9b-0c1d2e3f4a5b")
+        XCTAssertEqual(a.start, 1_796_317_200_000)
+        XCTAssertEqual([b.state, b.reason], ["missed", "busy_user"])
+        XCTAssertNil(b.recording)
+        XCTAssertNil(b.kind)
+        // As this device reads it
+        let v = try XCTUnwrap(SyncEngine.planValue(a))
+        XCTAssertEqual(v.recordOn, .mac)
+        XCTAssertEqual(v.state, .recorded)
+        XCTAssertEqual(v.meetingID, "7C1E1B2A-3F4D-4E5F-8A9B-0C1D2E3F4A5B")
+        XCTAssertEqual(SyncEngine.planItem(v), .plan(a), "and back, unchanged")
+
+        guard case .batch(_, let rules, _, _) = try SyncMessage.decode(try fixture("batch_rule")),
+              case .gone(let rg) = rules[0], case .rule(let series) = rules[1], case .rule(let person) = rules[2], case .rule(let link) = rules[3] else {
+            return XCTFail("rules")
+        }
+        XCTAssertEqual(rg.entity, "rule")
+        XCTAssertEqual([series.kind, series.value, series.recordOn], ["series", "EXT-SERIES-1", "mac"])
+        XCTAssertEqual([person.kind, person.action, person.recordOn], ["person", "never", "watch"])
+        XCTAssertEqual([link.kind, link.value, link.screens], ["call_link", "", "ask"])
+        let rv = try XCTUnwrap(SyncEngine.ruleValue(person))
+        XCTAssertEqual(SyncEngine.ruleItem(rv), .rule(person))
+
+        guard case .batch(_, let recs, _, _) = try SyncMessage.decode(try fixture("recording_started_by")),
+              case .recording(let r1) = recs[0], case .recording(let r2) = recs[1] else { return XCTFail("recordings") }
+        XCTAssertEqual(r1.startedBy, "today")
+        XCTAssertEqual(r2.startedBy, "always_on")
+        guard case .hello(_, _, let caps) = try SyncMessage.decode(try fixture("hello_today")),
+              case .welcome(_, _, let macCaps) = try SyncMessage.decode(try fixture("welcome_today")),
+              case .hello(_, _, let none) = try SyncMessage.decode(try fixture("hello")) else { return XCTFail("caps") }
+        XCTAssertEqual(caps, [SyncWire.capToday])
+        XCTAssertEqual(macCaps, [SyncWire.capToday])
+        XCTAssertEqual(none, [], "an older device says nothing")
+    }
+
+    func testItemKindsFromANewerVersionAreSkipped() throws {
+        let raw = #"{"t":"batch","v":1,"phase":"changes","last":true,"items":[{"k":"hologram","id":"x"},{"k":"gone","entity":"mark","id":"a"}]}"#
+        guard case .batch(_, let items, _, _) = try SyncMessage.decode(Data(raw.utf8)) else { return XCTFail() }
+        XCTAssertEqual(items, [.gone(GoneItem(entity: "mark", id: "a", rec: nil))])
+        // A known kind that is malformed still fails the batch
+        XCTAssertThrowsError(try SyncMessage.decode(Data(#"{"t":"batch","v":1,"phase":"changes","last":true,"items":[{"k":"plan","sync_id":"x"}]}"#.utf8)))
+        // Checked like an edit here
+        guard case .batch(_, let plans, _, _) = try SyncMessage.decode(try fixture("batch_plan")), case .plan(let ok) = plans[1] else { return XCTFail() }
+        var bads: [PlanSyncItem] = []
+        var x = ok; x.syncID = "nope"; bads.append(x)
+        x = ok; x.day = "2026-13-40"; bads.append(x)
+        x = ok; x.end = x.start; bads.append(x)
+        x = ok; x.recordOn = "tv"; bads.append(x)
+        x = ok; x.state = "paused"; bads.append(x)
+        for bad in bads {
+            XCTAssertNil(SyncEngine.planValue(bad), "\(bad)")
+        }
     }
 
     func testVersionAndGarbageAreRefused() {
@@ -355,6 +419,136 @@ final class SyncEngineTests: XCTestCase {
         var other = item; other.title = "Theirs"; other.modified = 30
         _ = await engine.apply([.recording(other)], state: &state)
         XCTAssertEqual(m.title, "Mine")
+    }
+
+    // MARK: Today's plan and rules (docs/AUTO_RECORDING.md §9)
+
+    private var today: String { TodayPlan.localDay(.now) }
+
+    private func planValue(_ n: Int, key: String, modified: TimeInterval, userSet: Bool = false) -> TodayPlan.Item {
+        TodayPlan.Item(id: "local-\(n)", syncID: String(format: "00000000-0000-4000-8000-0000000000%02x", n), day: today, eventKey: key,
+                       eventID: "EV-\(n)", title: "Design review", startAt: Date(timeIntervalSince1970: 1_796_317_200),
+                       endAt: Date(timeIntervalSince1970: 1_796_320_800), meetingURL: "https://zoom.us/j/1", record: true,
+                       recordOn: .iphone, screens: .none, why: .callLink, userSet: userSet, recordingKind: "meeting", notebook: nil,
+                       state: .planned, reason: nil, meetingID: nil, modifiedAt: Date(timeIntervalSince1970: modified))
+    }
+
+    private func plans() -> [PlanItem] { ((try? context.fetch(FetchDescriptor<PlanItem>())) ?? []).sorted { $0.syncID < $1.syncID } }
+
+    private func wire(_ v: TodayPlan.Item) -> PlanSyncItem {
+        guard case .plan(let x) = SyncEngine.planItem(v)! else { fatalError() }
+        return x
+    }
+
+    func testTodayItemsGoOnlyToAMacThatSyncsThem() throws {
+        var state = newState()
+        context.insert(PlanItem(planValue(1, key: "x:A@1", modified: 1_796_300_000)))
+        context.insert(TodayRule(TodayPlan.Rule(id: "r", syncID: UUID().uuidString, kind: .callLink, value: "", label: "Meetings with a call link",
+                                                action: .always, recordOn: .iphone, screens: .none, createdAt: .now, modifiedAt: .now)))
+        try context.save()
+        XCTAssertFalse(engine.changes(for: state).contains { if case .plan = $0 { return true }; return false }, "an older Mac fails a batch with them")
+        state.todaySync = true
+        let out = engine.changes(for: state)
+        XCTAssertEqual(out.map(\.order), [10, 11])
+        engine.confirmSent(out, retry: [], state: &state)
+        XCTAssertTrue(engine.changes(for: state).isEmpty)
+        // Deleted here (a pruned day, a deleted rule): gones
+        for p in plans() { context.delete(p) }
+        try context.save()
+        XCTAssertEqual(engine.removals(for: state), [.gone(GoneItem(entity: "plan", id: "00000000-0000-4000-8000-000000000001", rec: nil))])
+    }
+
+    func testMacPlanItemsMergeForwardAndKeepOnePerMeeting() async throws {
+        var state = newState()
+        state.todaySync = true
+        // A new item from the Mac: stored with its own id, nothing echoes back
+        let macItem = planValue(2, key: "x:B@1", modified: 1_796_300_000)
+        var r = await engine.apply([.plan(wire(macItem))], state: &state)
+        XCTAssertEqual(r.applied, 1, "\(r)")
+        XCTAssertEqual(plans().first?.eventID, nil, "the calendar's event id is this device's own")
+        XCTAssertTrue(engine.changes(for: state).isEmpty)
+        // A newer copy that says planned never moves a recording item back
+        let row = try XCTUnwrap(plans().first)
+        row.state = TodayPlan.ItemState.recording.rawValue
+        row.modifiedAt = Date(timeIntervalSince1970: 1_796_300_010)
+        try context.save()
+        var newer = macItem
+        newer.screens = .ask
+        newer.modifiedAt = Date(timeIntervalSince1970: 1_796_300_100)
+        _ = await engine.apply([.plan(wire(newer))], state: &state)
+        XCTAssertEqual(row.itemState, .recording)
+        XCTAssertEqual(row.screens, "ask")
+        // …and the Mac is told the state it missed
+        XCTAssertEqual(engine.changes(for: state).compactMap { if case .plan(let x) = $0 { return x.state }; return nil }, ["recording"])
+        // A tie goes to the iPhone's copy
+        var tie = newer
+        tie.record = false
+        tie.modifiedAt = row.modifiedAt
+        _ = await engine.apply([.plan(wire(tie))], state: &state)
+        XCTAssertTrue(row.record)
+
+        // Two items for one meeting: the one set by hand stays, the other is a gone
+        let mine = planValue(3, key: "x:C@1", modified: 1_796_300_000, userSet: true)
+        context.insert(PlanItem(mine))
+        try context.save()
+        let theirs = planValue(4, key: "x:C@1", modified: 1_796_300_500)
+        r = await engine.apply([.plan(wire(theirs))], state: &state)
+        XCTAssertEqual(plans().filter { $0.eventKey == "x:C@1" }.map(\.syncID), [mine.syncID])
+        XCTAssertTrue(engine.removals(for: state).contains(.gone(GoneItem(entity: "plan", id: wire(theirs).syncID, rec: nil))))
+        _ = await engine.apply([.plan(wire(theirs))], state: &state)
+        XCTAssertEqual(plans().filter { $0.eventKey == "x:C@1" }.count, 1, "a late copy never comes back")
+        // The Mac's was set by hand: ours goes, the event id stays with the meeting
+        let ours = planValue(5, key: "x:D@1", modified: 1_796_300_900)
+        context.insert(PlanItem(ours))
+        try context.save()
+        var macHand = planValue(6, key: "x:D@1", modified: 1_796_300_000, userSet: true)
+        macHand.recordOn = .mac
+        _ = await engine.apply([.plan(wire(macHand))], state: &state)
+        let kept = plans().filter { $0.eventKey == "x:D@1" }
+        XCTAssertEqual(kept.map(\.syncID), [wire(macHand).syncID])
+        XCTAssertEqual(kept.first?.eventID, "EV-5")
+        XCTAssertEqual(kept.first?.recordOn, "mac")
+
+        // Gones from the Mac remove the item and the rule
+        _ = await engine.apply([.gone(GoneItem(entity: "plan", id: wire(macHand).syncID, rec: nil))], state: &state)
+        XCTAssertTrue(plans().filter { $0.eventKey == "x:D@1" }.isEmpty)
+        // An item older than 30 days isn't taken in
+        var stale = planValue(7, key: "x:E@1", modified: 1)
+        stale.day = "2000-01-01"
+        _ = await engine.apply([.plan(wire(stale))], state: &state)
+        XCTAssertFalse(plans().contains { $0.eventKey == "x:E@1" })
+    }
+
+    func testMacRulesMergeByModAndWhoStartedTravels() async throws {
+        var state = newState()
+        state.todaySync = true
+        let rule = RuleSyncItem(syncID: "00000000-0000-4000-8000-0000000000d1", kind: "series", value: "EXT-1", label: "Design review",
+                                action: "always", recordOn: "mac", screens: "window", modified: 1_796_300_000_000)
+        _ = await engine.apply([.rule(rule)], state: &state)
+        let rows = try context.fetch(FetchDescriptor<TodayRule>())
+        XCTAssertEqual(rows.map(\.recordOn), ["mac"])
+        var older = rule; older.action = "never"; older.modified -= 1
+        _ = await engine.apply([.rule(older)], state: &state)
+        XCTAssertEqual(rows.first?.action, "always")
+        var newer = rule; newer.action = "never"; newer.modified += 1
+        _ = await engine.apply([.rule(newer)], state: &state)
+        XCTAssertEqual(rows.first?.action, "never")
+        XCTAssertTrue(engine.changes(for: state).isEmpty, "nothing echoes back")
+        _ = await engine.apply([.gone(GoneItem(entity: "rule", id: rule.syncID, rec: nil))], state: &state)
+        XCTAssertTrue(try context.fetch(FetchDescriptor<TodayRule>()).isEmpty)
+
+        // Who started a recording travels both ways
+        let m = recording()
+        m.startedBy = Meeting.StartedBy.alwaysOn
+        try context.save()
+        guard case .recording(let out) = engine.recordingItem(m, modified: 1) else { return XCTFail() }
+        XCTAssertEqual(out.startedBy, "always_on")
+        let rec = "7c1e1b2a-3f4d-4e5f-8a9b-0c1d2e3f4a5b"
+        let item = RecordingItem(id: rec, title: "Design review", started: 1, ended: nil, kind: "meeting", notebook: nil, planned: nil,
+                                 cal: nil, people: [], modified: 2, startedBy: "today")
+        _ = await engine.apply([.recording(item)], state: &state)
+        let got = try XCTUnwrap(try context.fetch(FetchDescriptor<Meeting>()).first { SyncIDs.wire($0.id) == rec })
+        XCTAssertEqual(got.startedBy, "today")
     }
 }
 

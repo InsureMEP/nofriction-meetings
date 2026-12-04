@@ -22,6 +22,8 @@ struct SyncMacState: Codable, Equatable {
     var lines: Set<String> = []
     /// Line id → the edit counter last sent (see `SyncLedger.lineEdits`)
     var sentEdits: [String: Int] = [:]
+    /// The Mac syncs Today's plan and rules (it said `today` in `welcome`)
+    var todaySync: Bool?
 
     func hash(_ entity: String, _ id: String) -> String? { known[entity]?[id] }
     mutating func setHash(_ entity: String, _ id: String, _ h: String?) { known[entity, default: [:]][id] = h }
