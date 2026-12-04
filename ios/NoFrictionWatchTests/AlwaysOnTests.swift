@@ -418,3 +418,41 @@ final class WatchTransferAdditionsTests: XCTestCase {
         XCTAssertNil(WatchTodayItem.parseChange([WatchTransfer.Key.todayChange: ["item2", "mac"]]))
     }
 }
+
+/// The complication's state in the App Group (§8.6) and the Today
+/// notifications' choice of meetings (§8.4).
+final class ComplicationAndTodayTests: XCTestCase {
+    private let t0 = Date(timeIntervalSince1970: 1_790_000_000)
+
+    private func item(_ id: String, at s: Double, on: String = "watch", record: Bool = true, state: String = "planned") -> WatchTodayItem {
+        WatchTodayItem(id: id, title: "Meeting \(id)", start: t0.addingTimeInterval(s), end: t0.addingTimeInterval(s + 1800),
+                       recordOn: on, record: record, state: state)
+    }
+
+    func testTheComplicationStateIsWrittenToTheAppGroup() throws {
+        XCTAssertEqual(ComplicationState.appGroup, "group.com.nofriction.meetings.watch")
+        XCTAssertEqual(ComplicationState.url.absoluteString, "nofriction-watch://always-on")
+        let suite = "nf-complication-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertEqual(ComplicationState.read(defaults), ComplicationState(alwaysOn: false, next: nil))
+        let next = WatchTodayNotifier.next([item("a", at: 3600), item("b", at: 600), item("c", at: 300, on: "iphone"),
+                                            item("d", at: 200, record: false), item("e", at: 100, state: "recorded")], now: t0)
+        XCTAssertEqual(next, t0.addingTimeInterval(600), "the next meeting on the watch, ticked and planned")
+        let state = ComplicationState(alwaysOn: true, next: next)
+        XCTAssertTrue(state.write(defaults))
+        XCTAssertFalse(state.write(defaults), "unchanged: the timelines aren't reloaded")
+        XCTAssertEqual(ComplicationState.read(defaults), state)
+        XCTAssertTrue(ComplicationState(alwaysOn: false, next: nil).write(defaults))
+        XCTAssertEqual(ComplicationState.read(defaults), ComplicationState(alwaysOn: false, next: nil))
+        XCTAssertEqual(ComplicationState(alwaysOn: true, next: t0).nextText(timeZone: TimeZone(identifier: "UTC")!)?.hasPrefix("Next "), true)
+    }
+
+    func testTodayNotificationsAreForMeetingsOnTheWatchNotYetStarted() {
+        let items = [item("a", at: 600), item("b", at: 30), item("c", at: 600, on: "iphone"), item("d", at: 600, record: false),
+                     item("e", at: 600, state: "recorded")]
+        XCTAssertEqual(WatchTodayNotifier.due(items, now: t0).map(\.id), ["a"], "b's start - 1 min has passed")
+        XCTAssertEqual(WatchTodayNotifier.started(items, after: t0, upTo: t0.addingTimeInterval(60)).map(\.id), ["b"])
+        XCTAssertEqual(WatchTodayNotifier.started(items, after: t0.addingTimeInterval(60), upTo: t0.addingTimeInterval(120)).map(\.id), [])
+    }
+}

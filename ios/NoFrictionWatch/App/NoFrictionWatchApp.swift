@@ -4,6 +4,7 @@ import SwiftUI
 import UserNotifications
 import WatchConnectivity
 import WatchKit
+import WidgetKit
 
 @main
 struct NoFrictionWatchApp: App {
@@ -15,6 +16,8 @@ struct NoFrictionWatchApp: App {
             WatchRootView()
                 .environment(model)
                 .tint(WatchTheme.accent)
+                // The complication's tap (docs/AUTO_RECORDING.md §8.6)
+                .onOpenURL { model.open($0) }
         }
         .onChange(of: scenePhase) { _, phase in
             model.sceneChanged(active: phase == .active)
@@ -51,8 +54,23 @@ final class WatchAppModel {
     var showStartFlow = false
     /// What follows the notice once it's accepted
     private var afterNotice: AfterNotice = .startFlow
-    private enum AfterNotice { case startFlow, rememberedStart }
-    enum Page: Hashable { case record, recordings }
+    private enum AfterNotice { case startFlow, rememberedStart, today(WatchTodayItem) }
+    enum Page: Hashable { case record, recordings, today }
+    /// The Always on notice, once on this watch (docs/AUTO_RECORDING.md §5.6)
+    var alwaysOnNoticeAccepted: Bool {
+        didSet { UserDefaults.standard.set(alwaysOnNoticeAccepted, forKey: Self.alwaysOnNoticeKey) }
+    }
+    var showAlwaysOnNotice = false
+    /// "Turn on Always on?" (the complication or a notification opened the app)
+    var showAlwaysOnConfirm = false
+    /// An **On Apple Watch** switch flipped here, until the iPhone's context agrees
+    private(set) var todaySwitches: [String: Bool] = [:]
+    /// Notification permission not asked yet (the Today page's card)
+    private(set) var notificationsUndetermined = false
+    /// "Recording <title>" for a moment, under Always on (§8.4)
+    private(set) var todayBanner: String?
+    private var lastTodayCheck = Date()
+    static let alwaysOnNoticeKey = "alwaysOnNoticeAccepted"
     var page: Page = .record
     #if DEBUG
     /// Demo states: open the Record flow at a later step, or the Discreet controls
@@ -79,9 +97,17 @@ final class WatchAppModel {
         recorder = WatchRecorder(store: store, queue: queue)
         alwaysOn = AlwaysOnRecorder(store: store, queue: queue)
         noticeAccepted = UserDefaults.standard.bool(forKey: Self.noticeKey)
+        alwaysOnNoticeAccepted = UserDefaults.standard.bool(forKey: Self.alwaysOnNoticeKey)
         connection.queue = queue
+        alwaysOn.onChange = { [weak self] in self?.alwaysOnChanged() }
+        alwaysOn.onTick = { [weak self] in self?.checkTodayStarts() }
+        connection.onContext = { [weak self] in self?.todayChanged() }
         store.onChange = { [weak self] in self?.refresh() }
-        UNUserNotificationCenter.current().setNotificationCategories([WatchTimeLimitNotifier.notificationCategory])
+        UNUserNotificationCenter.current().setNotificationCategories([
+            WatchTimeLimitNotifier.notificationCategory,
+            UNNotificationCategory(identifier: WatchTodayNotifier.category, actions: [], intentIdentifiers: [], options: []),
+            UNNotificationCategory(identifier: AlwaysOnNotifier.category, actions: [], intentIdentifiers: [], options: []),
+        ])
         UNUserNotificationCenter.current().delegate = notifications
         // A warning scheduled by a run that ended has nothing to warn about
         if !recorder.machine.isActive { WatchTimeLimitNotifier.cancel() }
@@ -95,6 +121,8 @@ final class WatchAppModel {
         }
         store.prune()
         refresh()
+        updateComplication()
+        refreshNotificationStatus()
         Self.shared = self
 
         #if DEBUG
@@ -125,7 +153,7 @@ final class WatchAppModel {
     /// The big Record button: the notice the first time, then the Record flow.
     func recordTapped() {
         page = .record
-        guard !recorder.machine.isActive else { return }
+        guard !recorder.machine.isActive, !alwaysOn.isListening else { return }
         guard noticeAccepted else {
             afterNotice = .startFlow
             showNotice = true
@@ -138,6 +166,7 @@ final class WatchAppModel {
     /// The Record flow's last step (or its quick start): remember the
     /// choices and start.
     func start(_ options: WatchStartOptions) {
+        guard !alwaysOn.isListening else { return }
         options.remember()
         showStartFlow = false
         launchNotice = nil
@@ -151,6 +180,9 @@ final class WatchAppModel {
         case .rememberedStart:
             launchNotice = nil
             Task { await recorder.start(.remembered()) }
+        case .today(let item):
+            launchNotice = nil
+            Task { await recorder.start(.today(item, now: Date())) }
         case .startFlow:
             // One sheet after another: let the notice finish closing first
             Task { @MainActor in
@@ -164,7 +196,7 @@ final class WatchAppModel {
     /// so starting here is a user-initiated foreground start. It uses the
     /// remembered type, length and Discreet choice, with no notebook.
     func startFromIntent() {
-        guard !recorder.machine.isActive else { return }
+        guard !recorder.machine.isActive, !alwaysOn.isListening else { return }
         page = .record
         showStartFlow = false
         guard noticeAccepted else {
@@ -179,6 +211,8 @@ final class WatchAppModel {
     func sceneChanged(active: Bool) {
         recorder.meterVisible = active
         if active {
+            refreshNotificationStatus()
+            updateComplication()
             // Back from the background: catch up on the time limit
             recorder.tickLimit()
             connection.activate()
@@ -187,6 +221,139 @@ final class WatchAppModel {
     }
 
     func retryNow() { queue.sendPending() }
+
+    // MARK: Always on (docs/AUTO_RECORDING.md §8.1)
+
+    /// Only with an iPhone app that imports Always on parts (`caps`)
+    var offersAlwaysOn: Bool { connection.acceptsAlwaysOn }
+
+    /// The Always on row, the confirmation, a notification tap: the notice
+    /// the first time, then it starts (in the foreground: the user tapped).
+    func alwaysOnTapped() {
+        showStartFlow = false
+        showAlwaysOnConfirm = false
+        guard offersAlwaysOn, !recorder.machine.isActive, !alwaysOn.isListening else { return }
+        page = .record
+        launchNotice = nil
+        guard alwaysOnNoticeAccepted else {
+            Task { @MainActor in
+                // One sheet after another
+                try? await Task.sleep(for: .milliseconds(400))
+                self.showAlwaysOnNotice = true
+            }
+            return
+        }
+        Task { await alwaysOn.start() }
+    }
+
+    func alwaysOnNoticeConfirmed() {
+        alwaysOnNoticeAccepted = true
+        showAlwaysOnNotice = false
+        Task { await alwaysOn.start() }
+    }
+
+    /// The second step of Turn off
+    func turnOffAlwaysOn() { alwaysOn.stop(.user) }
+
+    /// `nofriction-watch://always-on`: Always on's screen, or its start
+    /// confirmation when it is off.
+    func open(_ url: URL) {
+        guard url == ComplicationState.url else { return }
+        page = .record
+        if !alwaysOn.isListening, offersAlwaysOn, !recorder.machine.isActive { showAlwaysOnConfirm = true }
+    }
+
+    private func alwaysOnChanged() {
+        lastTodayCheck = Date()
+        replanToday()
+        updateComplication()
+    }
+
+    // MARK: Today (§8.4, §8.5)
+
+    var todayItems: [WatchTodayItem] {
+        connection.todayPlan.map { item in
+            guard let on = todaySwitches[item.id] else { return item }
+            var copy = item
+            copy.recordOn = on ? "watch" : "iphone"
+            if on { copy.record = true }
+            return copy
+        }
+    }
+
+    /// The **On Apple Watch** switch: sent to the iPhone, which applies it
+    /// as a change made by hand and sends the plan again.
+    func setOnWatch(_ item: WatchTodayItem, _ on: Bool) {
+        todaySwitches[item.id] = on
+        connection.sendTodayChange(id: item.id, onWatch: on)
+        refreshNotificationStatus()
+        replanToday()
+        updateComplication()
+    }
+
+    /// The card's Continue: ask for notifications in context (the first
+    /// meeting put on the watch).
+    func allowNotifications() {
+        Task {
+            _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+            refreshNotificationStatus()
+            replanToday()
+        }
+    }
+
+    /// A Today notification was tapped: an ordinary recording for it, at once.
+    func startToday(_ id: String) {
+        page = .record
+        guard let item = connection.todayPlan.first(where: { $0.id == id }),
+              !recorder.machine.isActive, !alwaysOn.isListening else { return }
+        showStartFlow = false
+        guard noticeAccepted else {
+            afterNotice = .today(item)
+            showNotice = true
+            return
+        }
+        launchNotice = nil
+        Task { await recorder.start(.today(item, now: Date())) }
+    }
+
+    private func todayChanged() {
+        // The iPhone's plan now says what was flipped here
+        for item in connection.todayPlan where todaySwitches[item.id] == item.onWatch { todaySwitches[item.id] = nil }
+        replanToday()
+        updateComplication()
+    }
+
+    private func replanToday() {
+        let items = todayItems, listening = alwaysOn.isListening
+        Task { await WatchTodayNotifier.plan(items, alwaysOnListening: listening) }
+    }
+
+    /// Under Always on, a meeting on the watch starting: a light haptic and
+    /// "Recording <title>" (the iPhone gives it that stretch).
+    private func checkTodayStarts() {
+        let now = Date()
+        defer { lastTodayCheck = now }
+        guard alwaysOn.isListening, let item = WatchTodayNotifier.started(todayItems, after: lastTodayCheck, upTo: now).first else { return }
+        WatchHaptics.play(.mark, discreet: false)
+        todayBanner = "Recording \(item.title)"
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(6))
+            self.todayBanner = nil
+        }
+        updateComplication()
+    }
+
+    private func refreshNotificationStatus() {
+        Task {
+            notificationsUndetermined = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .notDetermined
+        }
+    }
+
+    /// The complication's state in the App Group, and its timelines reloaded when it changed (§8.6).
+    func updateComplication() {
+        let state = ComplicationState(alwaysOn: alwaysOn.isListening, next: WatchTodayNotifier.next(todayItems, now: Date()))
+        if state.write() { WidgetCenter.shared.reloadAllTimelines() }
+    }
 
     func delete(_ entry: WatchRecordingEntry) {
         // Never pull a file out from under an in-flight transfer or the
@@ -284,11 +451,17 @@ final class WatchNotificationHandler: NSObject, UNUserNotificationCenterDelegate
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let action = response.actionIdentifier
+        let category = response.notification.request.content.categoryIdentifier
+        let item = response.notification.request.content.userInfo[WatchTodayNotifier.itemKey] as? String
         await MainActor.run {
-            guard let recorder = WatchAppModel.shared?.recorder else { return }
+            guard let model = WatchAppModel.shared else { return }
             switch action {
-            case WatchTimeLimitNotifier.extendAction: recorder.extendLimit()
-            case WatchTimeLimitNotifier.noLimitAction: recorder.removeLimit()
+            case WatchTimeLimitNotifier.extendAction: model.recorder.extendLimit()
+            case WatchTimeLimitNotifier.noLimitAction: model.recorder.removeLimit()
+            case UNNotificationDefaultActionIdentifier:
+                // "<title> is starting": record it; "Always on stopped" / "Quiet hours are over": turn it back on
+                if category == WatchTodayNotifier.category, let item { model.startToday(item) }
+                if category == AlwaysOnNotifier.category { model.open(ComplicationState.url) }
             default: break
             }
         }

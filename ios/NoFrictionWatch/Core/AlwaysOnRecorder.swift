@@ -51,6 +51,8 @@ final class AlwaysOnRecorder {
     @ObservationIgnored var onPartClosed: ((AlwaysOnStateMachine.ClosedPart, Double) -> Void)?
     /// Listening started or stopped (the complication's state)
     @ObservationIgnored var onChange: (() -> Void)?
+    /// Every periodic check while it listens (Today's start haptic)
+    @ObservationIgnored var onTick: (() -> Void)?
     /// How often battery, storage and quiet hours are checked
     static let tickInterval: Duration = .seconds(5)
 
@@ -188,6 +190,7 @@ final class AlwaysOnRecorder {
     /// The periodic check: battery, storage, quiet hours.
     func tick() {
         guard machine.isListening else { return }
+        onTick?()
         let now = clock()
         let quiet = (try? QuietHours.contains(quietHours(), now: now, timeZone: timeZone())) == true
         if let reason = AlwaysOnStateMachine.stopReason(battery: battery(), freeBytes: freeBytes(),

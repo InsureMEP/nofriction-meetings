@@ -171,6 +171,18 @@ targets:
     sources:
       - NoFrictionWatch
       - Shared
+      - NoFrictionWatchWidgets/ComplicationState.swift   # the complication's state (written here)
+    dependencies:
+      # The complication (docs/AUTO_RECORDING.md §8.6), embedded at
+      # NoFrictionWatch.app/PlugIns/NoFrictionWatchWidgets.appex
+      - target: NoFrictionWatchWidgets
+        embed: true
+        codeSign: true
+    # The App Group the complication reads its state from
+    entitlements:
+      path: NoFrictionWatch/NoFrictionWatch.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.nofriction.meetings.watch]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.nofriction.meetings.watchkitapp
@@ -198,6 +210,36 @@ targets:
         UIBackgroundModes: [audio]
         ITSAppUsesNonExemptEncryption: false
 
+  # Watch complication (docs/AUTO_RECORDING.md §8.6): Always on On/Off and
+  # the next watch meeting's time, from the App Group. No network, no speech.
+  NoFrictionWatchWidgets:
+    type: app-extension
+    platform: watchOS
+    sources:
+      - NoFrictionWatchWidgets
+    entitlements:
+      path: NoFrictionWatchWidgets/NoFrictionWatchWidgets.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.nofriction.meetings.watch]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.nofriction.meetings.watchkitapp.widgets
+        PRODUCT_NAME: NoFrictionWatchWidgets
+        INFOPLIST_KEY_CFBundleDisplayName: noFriction
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "4"
+        SKIP_INSTALL: YES                      # archived inside the watch app, not on its own
+        APPLICATION_EXTENSION_API_ONLY: YES
+        PROVISIONING_PROFILE_SPECIFIER: "$(NF_WATCH_WIDGETS_PROFILE_SPECIFIER)"
+    info:
+      path: NoFrictionWatchWidgets/Info.plist
+      properties:
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        CFBundleDisplayName: noFriction
+        ITSAppUsesNonExemptEncryption: false
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
   NoFrictionWatchTests:
     type: bundle.unit-test
     platform: watchOS
