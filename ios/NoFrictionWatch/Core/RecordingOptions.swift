@@ -12,12 +12,26 @@ struct WatchStartOptions: Equatable, Sendable {
     var limit: RecordingLimit
     var notebook: String?
     var discreet: Bool
+    /// A watch Today item's recording (docs/AUTO_RECORDING.md §8.4): the item's id
+    var planItemID: String?
 
-    init(kind: RecordingKind = .default, limit: RecordingLimit = .noLimit, notebook: String? = nil, discreet: Bool = false) {
+    init(kind: RecordingKind = .default, limit: RecordingLimit = .noLimit, notebook: String? = nil, discreet: Bool = false,
+         planItemID: String? = nil) {
         self.kind = kind
         self.limit = limit
         self.notebook = Notebook.normalize(notebook)
         self.discreet = discreet
+        self.planItemID = planItemID
+    }
+
+    /// A watch Today item tapped in its notification: an ordinary recording
+    /// with the item's id and a time limit at the event's end + 10 minutes
+    /// (the watch can't see the end signals the iPhone uses). The iPhone
+    /// gives it the item's type and notebook on import.
+    static func today(_ item: WatchTodayItem, now: Date, discreet: Bool = DiscreetSetting.isOn()) -> WatchStartOptions {
+        let minutes = Int((item.end.addingTimeInterval(10 * 60).timeIntervalSince(now) / 60).rounded(.up))
+        let limit: RecordingLimit = .minutes(min(max(minutes, 1), RecordingLimit.maxMinutes))
+        return WatchStartOptions(kind: .meeting, limit: limit, discreet: discreet, planItemID: item.id)
     }
 
     /// The last choices made on this watch (Meeting, no limit, not Discreet until chosen).

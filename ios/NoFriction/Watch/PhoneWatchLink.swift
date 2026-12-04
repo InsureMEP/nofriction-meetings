@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import os
 import SwiftData
 import SwiftUI
 import UIKit
@@ -8,8 +9,10 @@ import WatchConnectivity
 /// The iPhone end of WatchConnectivity. Activated at launch (App.init),
 /// because the system may launch the app in the background to hand over a
 /// recording. Receives files; sends the watch only acknowledgments (part
-/// ids) and the names of the recent notebooks (application context, latest
-/// wins), never audio, transcripts, titles or settings.
+/// ids) and the application context (latest wins): the names of the recent
+/// notebooks, what this app can take (`caps`), today's meetings with their
+/// times and titles cut to 80 characters (docs/AUTO_RECORDING.md §8.5), and
+/// quiet hours. Never audio or transcripts.
 @MainActor
 @Observable
 final class PhoneWatchLink: NSObject {
@@ -27,6 +30,14 @@ final class PhoneWatchLink: NSObject {
     @ObservationIgnored var importer: WatchImporter?
     /// The newest recent-notebooks list, sent once the watch app can take it
     @ObservationIgnored private var notebooks: [String]?
+    /// Today's items for the watch's Today page (today only, at most 40)
+    @ObservationIgnored var todayItems: (@MainActor () -> [WatchTodayItem])?
+    /// The watch's **On Apple Watch** switch: `(item id, "watch" | "iphone")`
+    @ObservationIgnored var onTodayChange: (@MainActor (String, String) -> Void)?
+    @ObservationIgnored private var defaultsObserver: NSObjectProtocol?
+    /// A part from the watch couldn't be read and was left on the watch (Settings → Apple Watch)
+    static let unreadablePartKey = "watchUnreadablePartAt"
+    nonisolated static let log = Logger(subsystem: "com.nofriction.meetings", category: "watch")
 
     /// The watch's notebook picker offers these (names only; `WatchTransfer`
     /// cleans and caps them). Sent with `updateApplicationContext`, so only
@@ -35,21 +46,57 @@ final class PhoneWatchLink: NSObject {
     /// leaves the watch as well.
     func sendRecentNotebooks(_ names: [String]) {
         notebooks = names
-        flushNotebooks()
+        sendContext()
     }
 
-    private func flushNotebooks() {
-        guard isSupported, activated, isPaired, isWatchAppInstalled, let notebooks else { return }
-        let context = WatchTransfer.notebookContext(notebooks)
-        let current = WCSession.default.applicationContext[WatchTransfer.Key.recentNotebooks] as? [String]
-        guard current != context[WatchTransfer.Key.recentNotebooks] as? [String] else { return }
+    /// Send the context again if anything in it changed (Today's plan, quiet
+    /// hours, the notebooks). The whole context goes every time: the latest
+    /// replaces the one before.
+    func sendContext() {
+        guard isSupported, activated, isPaired, isWatchAppInstalled else { return }
+        let context = WatchTransfer.phoneContext(notebooks: notebooks ?? [], today: todayItems?() ?? [],
+                                                 quietHours: UserDefaults.standard.string(forKey: AlwaysOnController.Keys.quietHours) ?? QuietHours.off)
+        guard !(WCSession.default.applicationContext as NSDictionary).isEqual(to: context) else { return }
         try? WCSession.default.updateApplicationContext(context)
     }
 
     func activate() {
         guard isSupported, WCSession.default.delegate == nil else { return }
+        // Quiet hours changed in Settings: the watch stops at them too
+        defaultsObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { PhoneWatchLink.shared.sendContext() }
+        }
         WCSession.default.delegate = self
         WCSession.default.activate()
+    }
+
+    /// Store a received part, and say what to acknowledge (nil: nothing).
+    /// Only a part that passed the checks (§12: an Always on part's session,
+    /// `seq`, times and length) and was stored is acknowledged; anything
+    /// else stays on the watch, which keeps it and sends it again.
+    nonisolated static func accept(_ file: URL, metadata raw: [String: Any], now: Date, inbox: WatchInbox) -> String? {
+        guard let metadata = WatchRecordingMetadata(dictionary: raw), metadata.acceptable(now: now) else {
+            log.warning("A part from the watch couldn't be read; left on the watch")
+            UserDefaults.standard.set(now.timeIntervalSince1970, forKey: unreadablePartKey)
+            return nil
+        }
+        do {
+            try inbox.stage(file, metadata: metadata)
+        } catch {
+            return nil
+        }
+        return WatchTransfer.partKey(metadata.recordingID, metadata.part)
+    }
+
+    /// The watch's **On Apple Watch** switch (§8.5): `id` known, `recordOn`
+    /// `watch` | `iphone`; anything else is ignored.
+    nonisolated static func todayChange(_ userInfo: [String: Any]) -> (id: String, recordOn: String)? {
+        guard userInfo[WatchTransfer.Key.todayChange] != nil else { return nil }
+        guard let change = WatchTodayItem.parseChange(userInfo) else {
+            log.warning("A Today change from the watch couldn't be read; ignored")
+            return nil
+        }
+        return change
     }
 
     /// A recording was staged in the inbox: import it, and transcribe while
@@ -76,7 +123,7 @@ final class PhoneWatchLink: NSObject {
         activated = state.activated
         isPaired = state.paired
         isWatchAppInstalled = state.installed
-        flushNotebooks()
+        sendContext()
     }
 
     fileprivate struct SessionState: Sendable {
@@ -126,14 +173,18 @@ extension PhoneWatchLink: WCSessionDelegate {
     /// deletes its copy. Nothing is acknowledged that wasn't stored, so the
     /// watch keeps anything the iPhone couldn't take and sends it again.
     nonisolated func session(_ session: WCSession, didReceive file: WCSessionFile) {
-        guard let metadata = WatchRecordingMetadata(dictionary: file.metadata ?? [:]) else { return }
-        do {
-            try WatchInbox.shared.stage(file.fileURL, metadata: metadata)
-        } catch {
-            return
-        }
-        session.transferUserInfo([WatchTransfer.Key.ack: [WatchTransfer.partKey(metadata.recordingID, metadata.part)]])
+        guard let key = Self.accept(file.fileURL, metadata: file.metadata ?? [:], now: Date(), inbox: .shared) else { return }
+        session.transferUserInfo([WatchTransfer.Key.ack: [key]])
         Task { @MainActor in self.received() }
+    }
+
+    /// The watch's **On Apple Watch** switch.
+    nonisolated func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
+        guard let change = Self.todayChange(userInfo) else { return }
+        Task { @MainActor in
+            self.onTodayChange?(change.id, change.recordOn)
+            self.sendContext()
+        }
     }
 }
 

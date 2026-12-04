@@ -90,6 +90,27 @@ struct NoFrictionApp: App {
         // A photo that was being made smaller when the app was killed
         PictureShrinker.removeLeftoverTemporaryFiles()
         importer.retryFailedOnLaunch()
+        // Apple Watch Always on and Today (docs/AUTO_RECORDING.md §8)
+        importer.alwaysOn = AlwaysOnImporter(context: container.mainContext,
+                                             env: .live(session: session, today: today, alwaysOn: alwaysOn))
+        importer.linkTodayItem = { [weak today] id, meeting in today?.watchRecorded(id, meeting: meeting) }
+        PhoneWatchLink.shared.todayItems = { [weak today] in
+            (today?.visibleItems ?? []).map(\.value).filter { $0.recordOn != .mac }.map {
+                WatchTodayItem(id: $0.id, title: $0.title, start: $0.startAt, end: $0.endAt, recordOn: $0.recordOn.rawValue,
+                               record: $0.record, state: $0.state.rawValue)
+            }
+        }
+        PhoneWatchLink.shared.onTodayChange = { [weak today] id, on in
+            guard let today, let recordOn = TodayPlan.RecordOn(rawValue: on) else { return }
+            do {
+                // On Apple Watch: the watch records it (ticked); off: this iPhone does
+                try today.setItem(id, .init(record: recordOn == .watch ? true : nil, recordOn: recordOn))
+            } catch {
+                PhoneWatchLink.log.warning("A Today change from the watch was ignored (item \(id, privacy: .public))")
+            }
+        }
+        let replan = today.onChange
+        today.onChange = { replan?(); PhoneWatchLink.shared.sendContext() }
         PhoneWatchLink.shared.importer = importer
         PhoneWatchLink.shared.activate()
         importer.resume()

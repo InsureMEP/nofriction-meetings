@@ -109,8 +109,8 @@ final class AlwaysOnController {
     static let lateLineGrace: TimeInterval = 60
     nonisolated static let notificationCategory = "ALWAYS_ON"
     nonisolated static let resumeAction = "resume"
-    /// Listening on the watch (§8) comes with the watch's Always on; until then the iPhone listens
-    static var watchListeningAvailable = false
+    /// Listening on the watch (§8): a paired Apple Watch with the app
+    static var watchListeningAvailable: Bool { PhoneWatchLink.shared.isPaired && PhoneWatchLink.shared.isWatchAppInstalled }
 
     /// Everything outside this class it uses, so tests can script it.
     struct Env {
@@ -741,7 +741,8 @@ final class AlwaysOnController {
     func recover() async {
         let inParts = ((try? context.fetch(FetchDescriptor<Meeting>(predicate: #Predicate { $0.audioPartsJSON != nil })))) ?? []
         var keep = Set<String>()
-        for meeting in inParts {
+        // A watch conversation still in parts is AlwaysOnImporter's (its own folder)
+        for meeting in inParts where !meeting.audioParts.contains(where: { $0.file.hasPrefix(AlwaysOnImporter.folder + "/") }) {
             let files = meeting.audioParts.map(\.file)
             if meeting.endedAt == nil {
                 meeting.endedAt = meeting.orderedSegments.last.map { $0.start.addingTimeInterval($0.duration) } ?? meeting.startedAt

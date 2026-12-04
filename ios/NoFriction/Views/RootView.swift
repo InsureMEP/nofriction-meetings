@@ -64,6 +64,11 @@ struct RootView: View {
                 autoNotes.recordingStopped(meeting, isPro: store.isPro, endpoint: aiSettings.endpoint(), context: context,
                                            isRecording: { live.phase != .idle || listener.isListening })
             }
+            // …and so does one made from the Apple Watch's Always on parts
+            watchImporter.alwaysOn?.onConversationFinished = { [autoNotes, store, aiSettings, context] meeting in
+                autoNotes.recordingStopped(meeting, isPro: store.isPro, endpoint: aiSettings.endpoint(), context: context,
+                                           isRecording: { live.phase != .idle || listener.isListening })
+            }
             // Keep Always on for: 90 seconds after launch, then once a day
             Task {
                 try? await Task.sleep(for: .seconds(90))

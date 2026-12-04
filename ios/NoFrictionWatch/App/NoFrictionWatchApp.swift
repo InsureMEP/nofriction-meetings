@@ -1,7 +1,9 @@
 import AVFoundation
+import os
 import SwiftUI
 import UserNotifications
 import WatchConnectivity
+import WatchKit
 
 @main
 struct NoFrictionWatchApp: App {
@@ -35,6 +37,8 @@ final class WatchAppModel {
     let connection: WatchConnection
     let queue: WatchTransferQueue
     let recorder: WatchRecorder
+    /// Always on (docs/AUTO_RECORDING.md §8.1)
+    let alwaysOn: AlwaysOnRecorder
     /// Mirrors the store for SwiftUI
     private(set) var recordings: [WatchRecordingEntry] = []
     /// One-time notice before the first recording (same text as the iPhone)
@@ -73,6 +77,7 @@ final class WatchAppModel {
         connection = WatchConnection()
         queue = WatchTransferQueue(store: store, transport: connection)
         recorder = WatchRecorder(store: store, queue: queue)
+        alwaysOn = AlwaysOnRecorder(store: store, queue: queue)
         noticeAccepted = UserDefaults.standard.bool(forKey: Self.noticeKey)
         connection.queue = queue
         store.onChange = { [weak self] in self?.refresh() }
@@ -81,6 +86,9 @@ final class WatchAppModel {
         // A warning scheduled by a run that ended has nothing to warn about
         if !recorder.machine.isActive { WatchTimeLimitNotifier.cancel() }
 
+        // A run watchOS ended: its parts are closed and sent; it is off until tapped
+        alwaysOn.recoverAtLaunch()
+        alwaysOn.quietHours = { [weak connection] in connection?.quietHours ?? QuietHours.off }
         let (_, lost) = store.recoverInterrupted(appVersion: WatchRecorder.appVersion, audioLength: WatchRecorder.audioLength(of:))
         if lost > 0 {
             launchNotice = "The app closed during a recording and its audio couldn't be saved."
@@ -102,6 +110,9 @@ final class WatchAppModel {
         }
         if ProcessInfo.processInfo.arguments.contains("-NFWatchAutoRecord") {
             DemoMode.autoRecord(self)
+        }
+        if ProcessInfo.processInfo.arguments.contains(AlwaysOnSpike.argument) {
+            AlwaysOnSpike.run(self)
         }
         #endif
     }
@@ -193,6 +204,74 @@ final class WatchAppModel {
         }
     }
 }
+
+#if DEBUG
+/// The watch hardware spike (docs/AUTO_RECORDING.md §13.1): launched with
+/// `-NFWatchAlwaysOnSpike`, runs the real `AlwaysOnRecorder` for 60 minutes
+/// and logs, with no text, each part's times and audio length (S1: the gap
+/// between the wall clock and the audio), every transfer result and ack
+/// (S3), the battery every 5 minutes (S4) and why it stopped (S5). Read the
+/// log in Console (subsystem com.nofriction.meetings.watchkitapp, category
+/// AlwaysOnSpike). Debug builds only.
+@MainActor
+enum AlwaysOnSpike {
+    static let argument = "-NFWatchAlwaysOnSpike"
+    static let log = Logger(subsystem: "com.nofriction.meetings.watchkitapp", category: "AlwaysOnSpike")
+
+    static func run(_ model: WatchAppModel) {
+        let recorder = model.alwaysOn
+        let began = Date()
+        recorder.onPartClosed = { part, seconds in
+            let span = part.end.timeIntervalSince(part.start)
+            let lag = span - seconds
+            log.notice("part seq=\(part.seq) start=\(part.start.timeIntervalSince(began), format: .fixed(precision: 3))s end=\(part.end.timeIntervalSince(began), format: .fixed(precision: 3))s audio=\(seconds, format: .fixed(precision: 3))s wallMinusAudio=\(lag, format: .fixed(precision: 3))s final=\(part.final)")
+        }
+        model.queue.onResult = { id, part, error in
+            if let error {
+                log.notice("transfer \(id.uuidString.prefix(8), privacy: .public)#\(part) failed: \(error, privacy: .public)")
+            } else {
+                log.notice("transfer \(id.uuidString.prefix(8), privacy: .public)#\(part) handed off at \(Date().timeIntervalSince(began), format: .fixed(precision: 1))s")
+            }
+        }
+        let store = model.store
+        let previous = store.onChange
+        var confirmed = Set<String>()
+        store.onChange = {
+            previous?()
+            for e in store.entries where e.isAlwaysOn {
+                for p in e.confirmedParts where confirmed.insert(WatchTransfer.partKey(e.id, p)).inserted {
+                    log.notice("ack \(e.id.uuidString.prefix(8), privacy: .public)#\(p) at \(Date().timeIntervalSince(began), format: .fixed(precision: 1))s")
+                }
+            }
+        }
+        model.noticeAccepted = true
+        Task { @MainActor in
+            guard await recorder.start() else {
+                log.error("start failed: \(recorder.notice ?? "?", privacy: .public)")
+                return
+            }
+            log.notice("started; battery=\(Self.battery(), privacy: .public)")
+            var minutes = 0
+            while recorder.isListening, minutes < 60 {
+                try? await Task.sleep(for: .seconds(60))
+                minutes += 1
+                if minutes % 5 == 0 { log.notice("minute \(minutes) battery=\(Self.battery(), privacy: .public)") }
+            }
+            if recorder.isListening {
+                recorder.stop(.user)
+                log.notice("done after 60 min; battery=\(Self.battery(), privacy: .public)")
+            } else {
+                log.notice("stopped early after \(minutes) min: \(recorder.notice ?? "", privacy: .public); battery=\(Self.battery(), privacy: .public)")
+            }
+        }
+    }
+
+    private static func battery() -> String {
+        let level = WKInterfaceDevice.current().batteryLevel
+        return level >= 0 ? "\(Int((level * 100).rounded()))%" : "unknown"
+    }
+}
+#endif
 
 /// The time-limit warning notification: shown by the system while the app
 /// is in the background; in the foreground the app shows its own warning

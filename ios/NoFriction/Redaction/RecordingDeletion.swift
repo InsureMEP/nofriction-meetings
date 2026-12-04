@@ -22,6 +22,11 @@ enum RecordingDeletion {
         if let id = meeting.sourceRecordingID.flatMap(UUID.init(uuidString:)) { WatchInbox.shared.remove(id) }
         // An Always on conversation still in 5-minute parts (docs/AUTO_RECORDING.md §10.1)
         for part in meeting.audioParts { try? FileManager.default.removeItem(at: Storage.audio.appending(path: part.file)) }
+        // A watch conversation still being made: the session's audio up to
+        // now isn't imported into another conversation
+        if let session = meeting.audioParts.lazy.compactMap({ AlwaysOnImporter.session(ofPartFile: $0.file) }).first {
+            WatchAlwaysOnDeletions.shared.record(session, until: Date())
+        }
         for s in meeting.snapshots { try? FileManager.default.removeItem(at: s.fileURL) }
         // Screen capture: app audio still waiting to be transcribed, and any
         // broadcast files of this recording still in the shared container

@@ -50,6 +50,8 @@ struct RecorderStateMachine: Equatable {
     private(set) var limit: TimeLimitPlan?
     /// Moments marked, in order
     private(set) var markers: [WatchMarker] = []
+    /// The watch Today item this recording was started for (docs/AUTO_RECORDING.md §8.4)
+    private(set) var planItemID: String?
     /// Wall-clock time spent paused, closed pauses only
     private var pausedTotal: TimeInterval = 0
     private var pausedAt: Date?
@@ -79,7 +81,7 @@ struct RecorderStateMachine: Equatable {
     }
 
     mutating func start(id: UUID, at now: Date, kind: RecordingKind = .default, notebook: String? = nil,
-                        limit: RecordingLimit = .noLimit) throws {
+                        limit: RecordingLimit = .noLimit, planItemID: String? = nil) throws {
         guard phase == .idle || phase == .finished else { throw TransitionError.notAllowed(from: phase, event: "start") }
         self = RecorderStateMachine()
         phase = .recording
@@ -88,6 +90,7 @@ struct RecorderStateMachine: Equatable {
         self.kind = kind
         self.notebook = Notebook.normalize(notebook)
         self.limit = TimeLimitPlan(startedAt: now, limit: limit)
+        self.planItemID = WatchRecordingMetadata.cleanItemID(planItemID)
     }
 
     mutating func pause(at now: Date, reason: PauseReason = .user) throws {
@@ -196,7 +199,7 @@ struct RecorderStateMachine: Equatable {
             // wall-clock estimate covers a recorder that reports nothing
             duration: audioDuration.flatMap { $0 > 0 && $0.isFinite ? $0 : nil } ?? recorded,
             appVersion: appVersion, pauses: pauses,
-            kind: kind, notebook: notebook, plannedMinutes: plannedMinutes, markers: markers)
+            kind: kind, notebook: notebook, plannedMinutes: plannedMinutes, markers: markers, planItemID: planItemID)
     }
 
     /// Back to idle (after a failed start, or when the result has been saved).

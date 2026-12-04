@@ -50,6 +50,23 @@ struct WatchRecordingEntry: Codable, Equatable, Identifiable, Sendable {
     /// Why the last transfer failed (system error text; never content)
     var lastError: String?
     var updatedAt: Date
+    /// The watch Today item an ordinary recording was started for
+    var planItemID: String?
+    /// An Always on session (docs/AUTO_RECORDING.md §8.1): its closed parts
+    /// by `seq`. Closed parts are sent while it still listens; the open one
+    /// isn't in here. nil for an ordinary recording.
+    var alwaysOnParts: [Int: AlwaysOnPart]?
+
+    /// One closed Always on part: its times, its audio and its marks.
+    struct AlwaysOnPart: Codable, Equatable, Sendable {
+        var start: Date
+        var end: Date
+        var duration: Double
+        var final: Bool
+        var markers: [WatchMarker] = []
+    }
+
+    var isAlwaysOn: Bool { alwaysOnParts != nil }
 
     var duration: TimeInterval { metadata?.duration ?? 0 }
     var hasAudioOnWatch: Bool { status != .delivered }
@@ -71,6 +88,7 @@ struct WatchRecordingEntry: Codable, Equatable, Identifiable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id, startedAt, parts, confirmedParts, handedOff, status, metadata, pauses, lastError, updatedAt
         case kind, notebook, plannedMinutes, markers
+        case planItemID, alwaysOnParts
         case fileName   // first builds: one file per recording
     }
 
@@ -111,6 +129,10 @@ struct WatchRecordingEntry: Codable, Equatable, Identifiable, Sendable {
         self.plannedMinutes = planned
         let markers: [WatchMarker]? = try? c.decodeIfPresent([WatchMarker].self, forKey: .markers)
         self.markers = markers ?? []
+        let planItemID: String? = try? c.decodeIfPresent(String.self, forKey: .planItemID)
+        self.planItemID = WatchRecordingMetadata.cleanItemID(planItemID)
+        let alwaysOn: [Int: AlwaysOnPart]? = try? c.decodeIfPresent([Int: AlwaysOnPart].self, forKey: .alwaysOnParts)
+        self.alwaysOnParts = alwaysOn
     }
 
     func encode(to encoder: Encoder) throws {
@@ -129,6 +151,8 @@ struct WatchRecordingEntry: Codable, Equatable, Identifiable, Sendable {
         try c.encodeIfPresent(notebook, forKey: .notebook)
         try c.encodeIfPresent(plannedMinutes, forKey: .plannedMinutes)
         if !markers.isEmpty { try c.encode(markers, forKey: .markers) }
+        try c.encodeIfPresent(planItemID, forKey: .planItemID)
+        try c.encodeIfPresent(alwaysOnParts, forKey: .alwaysOnParts)
     }
 }
 
@@ -218,7 +242,7 @@ final class WatchRecordingStore {
         adoptUnlistedFiles()
     }
 
-    static func partName(_ id: UUID, _ part: Int) -> String { "\(id.uuidString)-p\(part).\(WatchTransfer.fileExtension)" }
+    nonisolated static func partName(_ id: UUID, _ part: Int) -> String { "\(id.uuidString)-p\(part).\(WatchTransfer.fileExtension)" }
     func url(_ name: String) -> URL { directory.appending(path: name) }
     func partURLs(_ entry: WatchRecordingEntry) -> [URL] { entry.parts.map(url) }
 
@@ -230,15 +254,98 @@ final class WatchRecordingStore {
     /// Finished recordings still on the watch (not yet confirmed by the iPhone)
     var waitingCount: Int { entries.filter { $0.status != .delivered && $0.status != .recording }.count }
 
+    /// Seconds of Always on audio the iPhone hasn't confirmed (more than 24
+    /// hours stops Always on, §8.1)
+    var alwaysOnWaitingSeconds: TimeInterval {
+        entries.reduce(0) { sum, e in
+            sum + (e.alwaysOnParts ?? [:]).filter { !e.confirmedParts.contains($0.key) }.values.reduce(0) { $0 + $1.duration }
+        }
+    }
+
+    // MARK: Always on
+
+    /// An Always on run starts: returns where to write part 0.
+    @discardableResult
+    func beginAlwaysOn(session: UUID, startedAt: Date) -> URL {
+        var entry = WatchRecordingEntry(id: session, startedAt: startedAt, parts: [Self.partName(session, 0)],
+                                        status: .recording, updatedAt: clock())
+        entry.kind = .personal
+        entry.alwaysOnParts = [:]
+        entries.removeAll { $0.id == session }
+        entries.append(entry)
+        persist()
+        return url(entry.parts[0])
+    }
+
+    /// A part was closed (rotation or stop). Its file is ready to send; a
+    /// rotation's next part is listed at once (the recorder is already
+    /// writing it). A part with no audio is still sent (empty), so the
+    /// iPhone's `seq` order never has a gap, and a stop's last part always
+    /// carries `final`.
+    func closeAlwaysOnPart(_ part: AlwaysOnStateMachine.ClosedPart, duration: Double?) {
+        guard let i = entries.firstIndex(where: { $0.id == part.session }), entries[i].alwaysOnParts != nil else { return }
+        while entries[i].parts.count <= part.seq { entries[i].parts.append(Self.partName(part.session, entries[i].parts.count)) }
+        let file = url(entries[i].parts[part.seq])
+        if !fileManager.fileExists(atPath: file.path(percentEncoded: false)) {
+            fileManager.createFile(atPath: file.path(percentEncoded: false), contents: Data())
+        }
+        entries[i].alwaysOnParts?[part.seq] = .init(start: part.start, end: part.end, duration: max(0, duration ?? 0),
+                                                    final: part.final, markers: part.markers)
+        if part.final {
+            // Nothing after the last part
+            entries[i].parts = Array(entries[i].parts.prefix(part.seq + 1))
+            entries[i].status = .saved
+        } else if entries[i].parts.count == part.seq + 1 {
+            entries[i].parts.append(Self.partName(part.session, part.seq + 1))
+        }
+        entries[i].updatedAt = clock()
+        persist()
+    }
+
+    /// A start that failed before any audio: forget the run.
+    func discardAlwaysOn(_ session: UUID) {
+        guard entry(session)?.isAlwaysOn == true else { return }
+        discard(session)
+    }
+
+    /// At launch: a run still marked listening means watchOS ended the app.
+    /// Its closed parts are kept and sent; the part being written is kept
+    /// as the last one if it can be read, else replaced by an empty last
+    /// part, so the iPhone still learns the run ended. Returns the runs
+    /// that were ended this way.
+    @discardableResult
+    func recoverAlwaysOn(appVersion: String, audioLength: (URL) -> TimeInterval?) -> Int {
+        var ended = 0
+        for e in entries where e.status == .recording && e.isAlwaysOn {
+            let closed = e.alwaysOnParts ?? [:]
+            let seq = (closed.keys.max() ?? -1) + 1
+            let start = closed[seq - 1]?.end ?? e.startedAt
+            let file = e.parts.indices.contains(seq) ? url(e.parts[seq]) : url(Self.partName(e.id, seq))
+            let length = audioLength(file).flatMap { $0 >= PartLayout.minimumPart ? $0 : nil }
+            if closed.isEmpty && length == nil {
+                discard(e.id)
+                ended += 1
+                continue
+            }
+            if length == nil { try? fileManager.removeItem(at: file) }
+            let end = length.map { start.addingTimeInterval($0) } ?? start
+            closeAlwaysOnPart(.init(session: e.id, seq: seq, start: start, end: max(end, start.addingTimeInterval(0.001)),
+                                    final: true, markers: []), duration: length)
+            ended += 1
+        }
+        return ended
+    }
+
     // MARK: Lifecycle
 
     /// A new recording is about to start: returns where to write part 0.
     @discardableResult
     func beginRecording(id: UUID, startedAt: Date, kind: RecordingKind? = nil, notebook: String? = nil,
-                        plannedMinutes: Int? = nil) -> URL {
+                        plannedMinutes: Int? = nil, planItemID: String? = nil) -> URL {
         var entry = WatchRecordingEntry(id: id, startedAt: startedAt, parts: [Self.partName(id, 0)],
                                         status: .recording, updatedAt: clock())
         entry.kind = kind
+        entry.planItemID = WatchRecordingMetadata.cleanItemID(planItemID)
         entry.notebook = Notebook.normalize(notebook)
         entry.plannedMinutes = plannedMinutes
         entries.removeAll { $0.id == id }
@@ -309,6 +416,7 @@ final class WatchRecordingStore {
             $0.notebook = final.notebook
             $0.plannedMinutes = final.plannedMinutes
             $0.markers = final.markers
+            $0.planItemID = final.planItemID
             $0.status = .saved
             $0.lastError = nil
         }
@@ -327,6 +435,7 @@ final class WatchRecordingStore {
 
     func markSending(_ id: UUID) {
         update(id) {
+            guard $0.status != .recording else { return }
             $0.status = .sending
             $0.lastError = nil
         }
@@ -358,6 +467,9 @@ final class WatchRecordingStore {
                 $0.markers = []
                 $0.metadata?.notebook = nil
                 $0.metadata?.markers = []
+                if $0.alwaysOnParts != nil {
+                    $0.alwaysOnParts = $0.alwaysOnParts?.mapValues { var p = $0; p.markers = []; return p }
+                }
             }
         }
         prune()
@@ -369,7 +481,8 @@ final class WatchRecordingStore {
         update(id) {
             guard !$0.confirmedParts.contains(part), $0.status != .delivered else { return }
             $0.handedOff[part] = nil
-            $0.status = .failed
+            // An Always on run that still listens stays "recording"
+            if $0.status != .recording { $0.status = .failed }
             $0.lastError = message
         }
     }
@@ -385,10 +498,26 @@ final class WatchRecordingStore {
     /// Parts that should be (re)sent: finished recordings with parts the
     /// iPhone hasn't confirmed, minus those WatchConnectivity is still
     /// working on and those handed off recently (waiting for confirmation).
-    func needingTransfer(outstanding: Set<String>) -> [PendingPart] {
+    func needingTransfer(outstanding: Set<String>, alwaysOn: Bool = true) -> [PendingPart] {
         let now = clock()
         var out: [PendingPart] = []
         for e in entries.sorted(by: { $0.startedAt < $1.startedAt }) {
+            if let closed = e.alwaysOnParts {
+                // Always on: every closed part, also while it still listens
+                // (§8.1). Only to an iPhone that imports them (`caps`).
+                guard alwaysOn, e.status != .delivered else { continue }
+                for part in e.unconfirmedParts {
+                    guard let info = closed[part] else { continue }
+                    let u = url(e.parts[part])
+                    if let at = e.handedOff[part], now.timeIntervalSince(at) < Self.resendAfter { continue }
+                    guard !outstanding.contains(WatchTransfer.partKey(e.id, part)),
+                          fileManager.fileExists(atPath: u.path(percentEncoded: false)) else { continue }
+                    out.append(PendingPart(id: e.id, part: part, url: u, metadata: .alwaysOnPart(
+                        session: e.id, seq: part, start: info.start, end: info.end, duration: info.duration,
+                        appVersion: WatchRecorder.appVersion, final: info.final, markers: info.markers)))
+                }
+                continue
+            }
             guard let metadata = e.metadata, e.status != .recording, e.status != .delivered else { continue }
             for part in e.unconfirmedParts {
                 let u = url(e.parts[part])
@@ -408,7 +537,7 @@ final class WatchRecordingStore {
     @discardableResult
     func recoverInterrupted(appVersion: String, audioLength: (URL) -> TimeInterval?) -> (kept: Int, lost: Int) {
         var kept = 0, lost = 0
-        for e in entries where e.status == .recording {
+        for e in entries where e.status == .recording && !e.isAlwaysOn {
             let lengths = e.parts.map { audioLength(url($0)) }
             let layout = PartLayout.normalize(lengths: lengths, pauses: e.pauses)
             guard !layout.keep.isEmpty else {
@@ -422,7 +551,7 @@ final class WatchRecordingStore {
                                                   endedAt: start.addingTimeInterval(layout.duration + paused),
                                                   duration: layout.duration, appVersion: appVersion, pauses: e.pauses,
                                                   kind: e.kind, notebook: e.notebook, plannedMinutes: e.plannedMinutes,
-                                                  markers: e.markers)
+                                                  markers: e.markers, planItemID: e.planItemID)
             finish(metadata, partLengths: lengths)
             kept += 1
         }
@@ -512,6 +641,12 @@ protocol RecordingTransport: AnyObject {
     /// `WatchTransfer.partKey`s of parts WatchConnectivity is still delivering
     var outstandingTransfers: Set<String> { get }
     func transferFile(_ url: URL, metadata: [String: Any])
+    /// The iPhone app imports Always on parts (its context `caps` has `alwaysOn1`)
+    var acceptsAlwaysOn: Bool { get }
+}
+
+extension RecordingTransport {
+    var acceptsAlwaysOn: Bool { false }
 }
 
 /// Sends finished recordings to the iPhone and settles the result: confirmed
@@ -532,7 +667,7 @@ final class WatchTransferQueue {
     @discardableResult
     func sendPending() -> Int {
         guard let transport, transport.canTransfer else { return 0 }
-        let todo = store.needingTransfer(outstanding: transport.outstandingTransfers)
+        let todo = store.needingTransfer(outstanding: transport.outstandingTransfers, alwaysOn: transport.acceptsAlwaysOn)
         for item in todo {
             store.markSending(item.id)
             transport.transferFile(item.url, metadata: item.metadata.dictionary)
@@ -544,12 +679,16 @@ final class WatchTransferQueue {
     /// `errorMessage` is nil on success; success only means the system has
     /// it — the file stays until the iPhone confirms.
     func didFinish(recordingID: UUID, part: Int, errorMessage: String?) {
+        onResult?(recordingID, part, errorMessage)
         if let errorMessage {
             store.markFailed(recordingID, part: part, message: errorMessage)
         } else {
             store.markHandedOff(recordingID, part: part)
         }
     }
+
+    /// Called with each transfer result (the §13.1 spike logs them)
+    var onResult: ((UUID, Int, String?) -> Void)?
 
     /// The iPhone confirmed it stored these parts (`WatchTransfer.Key.ack`).
     func confirmed(_ keys: [String]) {

@@ -308,6 +308,28 @@ final class TodayStore {
         changed()
     }
 
+    /// A recording made on the watch for a Today item arrived (its
+    /// `planItemId`, docs/AUTO_RECORDING.md §8.4): it gets the item's title,
+    /// type and notebook (what the watch didn't set), and the item is Recorded.
+    func watchRecorded(_ id: String, meeting: Meeting) {
+        guard let row = fetchItem(id) else { return }
+        // Forward only (planned → recording → recorded); a Missed item stays Missed
+        var state = row.itemState
+        if state == .planned, let next = try? TodayPlan.advance(state, to: .recording) { state = next }
+        guard let recorded = try? TodayPlan.advance(state, to: .recorded) else { return }
+        meeting.planItemID = row.id
+        meeting.startedBy = Meeting.StartedBy.today
+        if meeting.recordingKind == nil || meeting.kind == .meeting, let kind = row.recordingKind { meeting.recordingKind = kind }
+        if meeting.courseName == nil { meeting.courseName = Notebook.normalize(row.notebook) }
+        if RecordingSession.isDefaultTitle(meeting.title) { meeting.title = row.title }
+        row.state = recorded.rawValue
+        row.meetingID = meeting.id.uuidString
+        row.modifiedAt = env.now()
+        try? context.save()
+        reload()
+        changed()
+    }
+
     func miss(_ id: String, reason: TodayPlan.MissReason) {
         guard let row = fetchItem(id), let next = try? TodayPlan.advance(row.itemState, to: .missed) else { return }
         row.state = next.rawValue

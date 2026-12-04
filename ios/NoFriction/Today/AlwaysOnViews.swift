@@ -61,12 +61,19 @@ struct AlwaysOnCard: View {
                     }
                     .pickerStyle(.segmented)
                 }
-                Button {
-                    if alwaysOn.noticeAccepted { turnOn(accepted: false) } else { showNotice = true }
-                } label: {
-                    Label("Turn on Always on", systemImage: "ear")
+                if AlwaysOnController.watchListeningAvailable && listenOn == "watch" {
+                    // The watch listens; this iPhone transcribes its parts as they arrive (§7.5, §8)
+                    Text("Turn it on on your Apple Watch: open noFriction and tap Always on. This iPhone writes down what it hears, a few minutes behind.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("always-on-watch-hint")
+                } else {
+                    Button {
+                        if alwaysOn.noticeAccepted { turnOn(accepted: false) } else { showNotice = true }
+                    } label: {
+                        Label("Turn on Always on", systemImage: "ear")
+                    }
+                    .accessibilityIdentifier("always-on-on")
                 }
-                .accessibilityIdentifier("always-on-on")
             }
             if let error { Text(error).font(.caption).foregroundStyle(Theme.recording) }
         }

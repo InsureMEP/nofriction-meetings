@@ -79,6 +79,8 @@ struct WatchInbox: Sendable {
                 try? FileManager.default.removeItem(at: url)
                 continue
             }
+            // Always on parts are never one recording (`AlwaysOnImporter`)
+            if staged.metadata.isAlwaysOn { continue }
             parts[staged.metadata.recordingID, default: [:]][staged.metadata.part] = staged
         }
         var items: [Item] = []
@@ -97,6 +99,36 @@ struct WatchInbox: Sendable {
         return items.sorted { $0.metadata.startedAt < $1.metadata.startedAt }
     }
 
+    /// One staged Always on part (docs/AUTO_RECORDING.md §8.3).
+    struct AlwaysOnPart: Sendable {
+        var metadata: WatchRecordingMetadata
+        var audioURL: URL
+    }
+
+    /// Staged Always on parts, by session start then `seq`.
+    func alwaysOnParts() -> [AlwaysOnPart] {
+        Self.lock.lock()
+        defer { Self.lock.unlock() }
+        var out: [AlwaysOnPart] = []
+        for url in contents() where url.pathExtension == "json" {
+            guard let data = try? Data(contentsOf: url),
+                  let staged = try? JSONDecoder().decode(StagedPart.self, from: data),
+                  staged.metadata.isAlwaysOn, staged.metadata.isValid else { continue }
+            let audio = audioURL(staged.metadata.recordingID, part: staged.metadata.part)
+            guard exists(audio) else { continue }
+            out.append(AlwaysOnPart(metadata: staged.metadata, audioURL: audio))
+        }
+        return out.sorted { ($0.metadata.recordingID.uuidString, $0.metadata.part) < ($1.metadata.recordingID.uuidString, $1.metadata.part) }
+    }
+
+    /// Remove one staged part (its audio was moved or it was a duplicate).
+    func removePart(_ id: UUID, part: Int) {
+        Self.lock.lock()
+        defer { Self.lock.unlock() }
+        try? FileManager.default.removeItem(at: metadataURL(id, part: part))
+        try? FileManager.default.removeItem(at: audioURL(id, part: part))
+    }
+
     /// Part 0's metadata (for the whole recording) with what any part adds:
     /// the markers of every part, one per marker id, and the type, notebook
     /// and planned length from the first part that has them.
@@ -106,6 +138,7 @@ struct WatchInbox: Sendable {
         m.kind = m.kind ?? all.lazy.compactMap(\.kind).first
         m.notebook = m.notebook ?? all.lazy.compactMap(\.notebook).first
         m.plannedMinutes = m.plannedMinutes ?? all.lazy.compactMap(\.plannedMinutes).first
+        m.planItemID = m.planItemID ?? all.lazy.compactMap(\.planItemID).first
         return m
     }
 
