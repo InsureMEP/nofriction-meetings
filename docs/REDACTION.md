@@ -755,6 +755,27 @@ purge pipeline, `RedactionCenter` undo window + purge queue, `AudioSilencer`,
   calls `ChatStore.purge` before `context.delete(meeting)`. Chat retrieval
   reads `Segment.text` through `RedactionText.plain` each time a question is
   asked and keeps no index, so an edit is reflected in the next answer.
+- **Today and Always on** ([AUTO_RECORDING.md](AUTO_RECORDING.md) §10.1).
+  Their recordings are ordinary recordings: every step above applies.
+  - **Your day** (`DayNote`, E3) is text made from transcripts.
+    `DayNoteStore.purge` runs beside `ChatStore.purge`, in
+    `RedactionEngine.purgeDerived` (a Strike that removes text, a Delete when
+    it commits, a recovered Delete) and in `RecordingDeletion`: every
+    `DayNote` whose `sourceMeetingIDs` holds the recording loses its text,
+    and the day keeps the marker "Your day was removed because a recording
+    changed. Make again." (`removedNote = "edited"`). A Your day being made
+    while a source changes is not saved (`DayNoteMaker` compares every
+    source's transcript fingerprint before the save, like the guide).
+  - **A conversation still in 5-minute parts** (`Meeting.audioPartsJSON`,
+    no `audioFileName` yet): step 3 silences the part files the ranges
+    cover (`AudioSilencer.silence(parts:ranges:)`, offsets from the part
+    list; lines' `audioOffset`s are conversation seconds). If the parts are
+    joined while that runs, the joined file is silenced too, and a join
+    that read the parts before they were silenced is made again
+    (`AlwaysOnPartsLedger`). Delete recording removes the part files.
+  - **Plan items and rules** (`PlanItem`, `TodayRule`) hold calendar data
+    (titles, times, links), like a recording's title. A Strike never
+    touches them; deleting a recording leaves its item "Recorded".
 - **Not applicable on iOS:** FTS (in-app search scans `transcriptText`, which
   renders markers as placeholders), app DB backups, screen video chunks, and
   OCR/VLM rows. Photos imported from the Photos library stay there; the

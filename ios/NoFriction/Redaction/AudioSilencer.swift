@@ -98,6 +98,22 @@ enum AudioSilencer {
         }
     }
 
+    /// An Always on conversation still in parts: `ranges` are seconds of the
+    /// conversation; each part starts at its `offset` in it. Every part the
+    /// ranges cover is silenced in place; a part file that is gone is skipped.
+    static func silence(parts: [(url: URL, offset: Double)], ranges: [ClosedRange<Double>]) throws {
+        let ranges = normalized(ranges)
+        guard !ranges.isEmpty else { return }
+        let ordered = parts.sorted { $0.offset < $1.offset }
+        for (i, part) in ordered.enumerated() {
+            let end = i + 1 < ordered.count ? ordered[i + 1].offset : .infinity
+            let local = ranges.filter { $0.upperBound > part.offset && $0.lowerBound < end }
+                .map { max(0, $0.lowerBound - part.offset)...max(0, $0.upperBound - part.offset) }
+            guard !local.isEmpty, FileManager.default.fileExists(atPath: part.url.path(percentEncoded: false)) else { continue }
+            try silence(part.url, ranges: local)
+        }
+    }
+
     /// Highest first, starting from the file's own rate when known.
     static func bitRateCandidates(existing: Int?, channels: Int) -> [Int] {
         let perChannel = [64_000, 48_000, 32_000, 24_000, 16_000]

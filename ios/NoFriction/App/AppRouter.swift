@@ -51,6 +51,12 @@ final class AppRouter {
     /// The last plan of routine reminders: whether a routine exists, and
     /// whether to ask (in context, on the Record tab) for notifications
     var reminderPlan = RoutineReminders.Plan()
+    /// A Today notification was tapped: record that plan item now, no sheet
+    var todayStartRequested: String?
+    /// "Tap to turn it back on": Always on starts (the app is in front)
+    var alwaysOnResumeRequested = false
+    /// The Live Activity's Capture screen: Apple's broadcast sheet on the Record tab
+    var captureScreenRequested = false
 
     /// The recording the user just stopped: Recordings, its Notes.
     func open(recording id: UUID) {

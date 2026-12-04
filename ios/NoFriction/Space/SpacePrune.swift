@@ -88,22 +88,46 @@ enum SpacePrune {
         }
     }
 
+    /// Always on (docs/AUTO_RECORDING.md §5.5, §7.5): a conversation's audio
+    /// is kept this many days after it ends, then only its transcript.
+    static let alwaysOnAudioDays = 7
+
+    /// Always on conversations that ended more than 7 days ago and still
+    /// have audio. Meetings keep the owner's own setting.
+    static func alwaysOnAudioDue(meetings: [Meeting], now: Date, beingRecorded: UUID? = nil) -> [Meeting] {
+        let cutoff = now.addingTimeInterval(-Double(alwaysOnAudioDays) * 86_400)
+        return meetings.filter { m in
+            guard m.isAlwaysOn, m.audioFileName != nil, m.importState == nil, m.id != beingRecorded, let ended = m.endedAt else { return false }
+            return ended < cutoff
+        }
+    }
+
     /// Apply "Keep audio for": at launch and when the Storage screen opens.
-    /// Does nothing with the default (Forever). Returns the bytes freed.
+    /// Does nothing with the default (Forever), except Always on audio,
+    /// which goes 7 days after its conversation. Returns the bytes freed.
     @discardableResult
     static func applyRetention(context: ModelContext, session: RecordingSession?, redactions: RedactionCenter?,
                                days: Int = SpaceSettings.keepAudioDays(), audioDirectory: URL = Storage.audio,
                                now: Date = .now) async -> Int64 {
         sweepRemovedAudio(context: context, audioDirectory: audioDirectory)
-        guard days > 0 else { return 0 }
+        var freed: Int64 = 0
+        let alwaysOn = alwaysOnAudioDue(meetings: (try? context.fetch(FetchDescriptor<Meeting>(predicate: #Predicate { $0.audioFileName != nil }))) ?? [],
+                                        now: now, beingRecorded: session?.meeting?.id)
+        if !alwaysOn.isEmpty {
+            await redactions?.flush()
+            for meeting in alwaysOn {
+                freed += (try? removeAudio(from: meeting, context: context, beingRecorded: session?.meeting?.id,
+                                           audioDirectory: audioDirectory, now: now)) ?? 0
+            }
+        }
+        guard days > 0 else { return freed }
         func due() -> [Meeting] {
             let withAudio = (try? context.fetch(FetchDescriptor<Meeting>(predicate: #Predicate { $0.audioFileName != nil }))) ?? []
             return audioDue(meetings: withAudio, now: now, days: days, beingRecorded: session?.meeting?.id)
         }
-        guard !due().isEmpty else { return 0 }
+        guard !due().isEmpty else { return freed }
         // A Delete or Strike still rewriting an audio file finishes first
         await redactions?.flush()
-        var freed: Int64 = 0
         for meeting in due() {
             freed += (try? removeAudio(from: meeting, context: context, beingRecorded: session?.meeting?.id,
                                        audioDirectory: audioDirectory, now: now)) ?? 0
@@ -123,6 +147,31 @@ enum SpacePrune {
                 try? FileManager.default.removeItem(at: audioDirectory.appending(path: name))
             }
         }
+    }
+
+    /// Keep Always on for (§5.5): Always on conversations that ended longer
+    /// ago than the setting allows. "forever" (the default), or a value this
+    /// build doesn't know, deletes nothing.
+    static func alwaysOnKeepDue(meetings: [Meeting], now: Date, keep: String) -> [Meeting] {
+        guard keep != "forever", AlwaysOnController.keepValues.contains(keep), let days = Int(keep), days > 0 else { return [] }
+        let cutoff = now.addingTimeInterval(-Double(days) * 86_400)
+        return meetings.filter { m in m.isAlwaysOn && (m.endedAt.map { $0 < cutoff } ?? false) }
+    }
+
+    /// Delete them (Delete recording, the full purge). Never while recording
+    /// or while Always on has a conversation open. Returns how many went.
+    @discardableResult
+    static func applyAlwaysOnKeep(context: ModelContext, session: RecordingSession?, alwaysOn: AlwaysOnController?,
+                                  redactions: RedactionCenter?, screenCapture: ScreenCaptureCenter?,
+                                  keep: String = UserDefaults.standard.string(forKey: AlwaysOnController.Keys.keep) ?? "forever",
+                                  now: Date = .now) -> Int {
+        guard session?.isActive != true, alwaysOn?.conversationID == nil else { return 0 }
+        let all = (try? context.fetch(FetchDescriptor<Meeting>(predicate: #Predicate { $0.startedBy == "always_on" }))) ?? []
+        let due = alwaysOnKeepDue(meetings: all, now: now, keep: keep)
+        for meeting in due {
+            RecordingDeletion.delete(meeting, context: context, redactions: redactions, screenCapture: screenCapture)
+        }
+        return due.count
     }
 
     /// The names a recording's audio file can have: recorded on this

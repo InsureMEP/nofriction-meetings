@@ -26,6 +26,15 @@ final class RecordingSession {
     private(set) var timeLimit = TimeLimitSlot()
     /// "5 minutes left" is showing (cleared by +15, No limit, OK or stop)
     private(set) var timeWarningVisible = false
+    /// Today (docs/AUTO_RECORDING.md §7.3): who started this recording
+    /// (`Meeting.StartedBy`; nil = the owner) and the plan item it records
+    private(set) var startedBy: String?
+    private(set) var planItem: TodayPlan.Item?
+    /// A Today item with Screens "Ask me": the Record screen offers Capture screen
+    private(set) var offersScreenCapture = false
+    /// Why the last start didn't record (Today marks the item Missed with it)
+    enum StartFailure: Error, Equatable { case busy, microphone, failed }
+    private(set) var lastStartFailure: StartFailure?
 
     /// A recording that stopped, and how: the user's own Stop opens it on
     /// its Notes; a stop by itself (time limit, the meeting ended, a
@@ -67,6 +76,14 @@ final class RecordingSession {
     /// Screen capture (docs/SCREEN_CAPTURE_IOS.md): told when a recording
     /// starts, pauses and stops, so a broadcast attaches to it and ends with it
     @ObservationIgnored weak var screenCapture: ScreenCaptureCenter?
+    /// Always on (docs/AUTO_RECORDING.md §7.5): a start takes its running
+    /// microphone (same engine, so iOS allows it in the background) and
+    /// gives it back at stop
+    @ObservationIgnored weak var alwaysOn: AlwaysOnController?
+    /// The capture is Always on's, borrowed for this recording
+    private var borrowedCapture = false
+    /// After a stop, with the stopped meeting (Today marks its item Recorded)
+    @ObservationIgnored var afterStop: ((Meeting) -> Void)?
 
     var isActive: Bool { phase == .recording || phase == .paused || phase == .starting }
 
@@ -85,37 +102,53 @@ final class RecordingSession {
     /// Record sheet). The sheet passes its choices and an optional notebook.
     /// `captureScreen`: the screen will be captured too, so Bluetooth
     /// headphones keep high-quality playback (no hands-free mic).
-    func start(limit: RecordingLimit? = nil, kind: RecordingKind? = nil, notebook: String? = nil, captureScreen: Bool = false) async {
-        guard phase == .idle, let context else { return }
+    /// `startedBy` / `planItem`: a Today start (docs/AUTO_RECORDING.md §7.3):
+    /// no limit, automatic stop forced on with the hard stop at the event's
+    /// end + 30 min, the item's event for the calendar match, its type and
+    /// notebook. Returns whether it is recording.
+    @discardableResult
+    func start(limit: RecordingLimit? = nil, kind: RecordingKind? = nil, notebook: String? = nil, captureScreen: Bool = false,
+               startedBy: String? = nil, planItem: TodayPlan.Item? = nil) async -> Bool {
+        guard phase == .idle, let context else {
+            lastStartFailure = .busy
+            return false
+        }
+        lastStartFailure = nil
         #if DEBUG
         // Film footage (-NFFilm) and UI tests (-NFDemoRecord): a demo recording; the Simulator has no speech recognition
         if FilmDemo.demoRecord {
-            return FilmDemo.startRecording(session: self, limit: limit ?? RecordingLimitStore.remembered(),
-                                           kind: kind ?? RecordingKindStore.remembered(),
-                                           notebook: Notebook.normalize(notebook), context: context)
+            FilmDemo.startRecording(session: self, limit: limit ?? RecordingLimitStore.remembered(),
+                                    kind: kind ?? RecordingKindStore.remembered(),
+                                    notebook: Notebook.normalize(notebook), context: context)
+            return isActive
         }
         #endif
         phase = .starting
         notice = nil
-        let limit = limit ?? RecordingLimitStore.remembered()
-        let kind = kind ?? RecordingKindStore.remembered()
-        let notebook = Notebook.normalize(notebook)
+        let today = planItem != nil
+        let limit: RecordingLimit = today ? .noLimit : (limit ?? RecordingLimitStore.remembered())
+        let kind = (planItem?.recordingKind).flatMap(RecordingKind.init(rawValue:)) ?? kind ?? RecordingKindStore.remembered()
+        let notebook = Notebook.normalize(planItem?.notebook ?? notebook)
 
         guard await AudioCapture.requestPermission() else {
             notice = "Microphone access is off. Turn it on in Settings → noFriction."
+            lastStartFailure = .microphone
             phase = .idle
-            return
+            return false
         }
 
-        // Calendar: name the meeting and prime recognition with names
+        // Calendar: name the meeting and prime recognition with names. A
+        // Today recording takes its item's event.
         let now = Date()
         let calendar = CalendarService.shared
-        let event = calendar.isAuthorized ? calendar.currentEvent(at: now) : nil
+        let event = calendar.isAuthorized ? (Self.event(of: planItem, calendar: calendar) ?? calendar.currentEvent(at: now)) : nil
         let title = event?.title ?? notebook.map { Self.notebookTitle($0, at: now) } ?? Self.defaultTitle(for: now, kind: kind)
         let meeting = Meeting(title: title, startedAt: now)
         meeting.courseName = notebook
         meeting.plannedMinutes = limit.minutes
         meeting.kind = kind
+        meeting.startedBy = startedBy
+        meeting.planItemID = planItem?.id
         context.insert(meeting)
         if let event { MeetingLinker.link(meeting, to: event, in: context) }
 
@@ -123,25 +156,43 @@ final class RecordingSession {
         meeting.audioFileName = audioName
         try? context.save()
 
-        let capture = AudioCapture()
+        // Always on listening: its conversation ends and this recording takes
+        // the same running engine (§7.5)
+        let shared = await alwaysOn?.yieldForRecording()
+        let capture = shared ?? AudioCapture()
         capture.keepsPlaybackQuality = captureScreen || (screenCapture?.isCapturing ?? false)
         let engine = TranscriptionEngines.best()
         do {
-            try capture.configureSession()
+            if shared == nil { try capture.configureSession() }
             let events = try await engine.start(format: capture.inputFormat, vocabulary: Self.vocabulary(for: event))
-            capture.onBuffer = { [weak engine] buffer in engine?.append(buffer) }
-            try capture.start(recordingTo: Storage.audio.appending(path: audioName))
+            let feed: @Sendable (AVAudioPCMBuffer) -> Void = { [weak engine] buffer in engine?.append(buffer) }
+            if shared != nil {
+                try capture.record(to: Storage.audio.appending(path: audioName), onBuffer: feed)
+            } else {
+                capture.onBuffer = feed
+                try capture.start(recordingTo: Storage.audio.appending(path: audioName))
+            }
             self.consume(events)
         } catch {
             notice = error.localizedDescription
-            capture.stop()
+            if let shared {
+                try? shared.record(to: nil, onBuffer: nil)
+                alwaysOn?.resumeAfterRecording(shared)
+            } else {
+                capture.stop()
+            }
             // Keep the meeting only if something was captured
             context.delete(meeting)
             try? context.save()
+            lastStartFailure = .failed
             phase = .idle
-            return
+            return false
         }
 
+        self.borrowedCapture = shared != nil
+        self.startedBy = startedBy
+        self.planItem = planItem
+        self.offersScreenCapture = planItem?.screens == .ask
         self.capture = capture
         self.engine = engine
         self.meeting = meeting
@@ -152,10 +203,22 @@ final class RecordingSession {
         UIApplication.shared.isIdleTimerDisabled = true
         phase = .recording
         startMeter()
-        startEndDetection(scheduledEnd: event?.end)
+        startEndDetection(scheduledEnd: event?.end ?? planItem?.endAt, forced: today,
+                          hardStopAt: planItem.map { $0.endAt.addingTimeInterval(TodayPlan.hardStopAfter) })
         startTimeLimit(meeting: meeting, limit: limit, startedAt: now)
         screenCapture?.recordingStarted(meeting)
+        RecordingActivityCenter.shared.recordingStarted(kind: kind, at: now, offersScreen: offersScreenCapture)
+        return true
     }
+
+    /// The Today item's event, by its id on this device.
+    private static func event(of item: TodayPlan.Item?, calendar: CalendarService) -> CalendarEventInfo? {
+        guard let item, let id = item.eventID else { return nil }
+        return calendar.events(from: item.startAt.addingTimeInterval(-60), to: item.endAt.addingTimeInterval(60)).first { $0.id == id }
+    }
+
+    /// The Ask me prompt was answered (Capture screen or dismissed).
+    func dismissScreenCaptureOffer() { offersScreenCapture = false }
 
     /// `byUser`: the Stop button (or the in-app "Stop now"), as opposed to a
     /// stop the app made by itself. Same path either way.
@@ -178,7 +241,13 @@ final class RecordingSession {
         timeLimit.clear()
         timeWarningVisible = false
         TimeLimitNotifier.cancel()
-        capture?.stop()
+        let borrowed = borrowedCapture ? capture : nil
+        if let borrowed {
+            // Always on's engine keeps running: only this recording's file and transcriber let go
+            try? borrowed.record(to: nil, onBuffer: nil)
+        } else {
+            capture?.stop()
+        }
         await engine?.stop()
         await eventsTask?.value
         // End a screen capture attached to this recording and import its screens
@@ -198,7 +267,13 @@ final class RecordingSession {
         }
 
         UIApplication.shared.isIdleTimerDisabled = false
+        RecordingActivityCenter.shared.recordingEnded()
+        if let meeting { afterStop?(meeting) }
         capture = nil
+        borrowedCapture = false
+        startedBy = nil
+        planItem = nil
+        offersScreenCapture = false
         engine = nil
         eventsTask = nil
         partial = ""
@@ -211,6 +286,8 @@ final class RecordingSession {
         startedAt = nil
         phase = .idle
         lastStopped = stopped
+        // Always on carries on with the same engine (or starts, if it was turned on meanwhile)
+        if let borrowed { alwaysOn?.resumeAfterRecording(borrowed) } else { alwaysOn?.recordingEnded() }
     }
 
     func togglePause() {
@@ -221,6 +298,7 @@ final class RecordingSession {
             partial = ""
             phase = .paused
             screenCapture?.recordingPaused(true)
+            RecordingActivityCenter.shared.recordingPaused(true)
             // Paused on purpose: no countdown while nothing is being recorded
             apply(detector?.cancelCountdown())
         case .paused:
@@ -229,6 +307,7 @@ final class RecordingSession {
             pausedAt = nil
             phase = .recording
             screenCapture?.recordingPaused(false)
+            RecordingActivityCenter.shared.recordingPaused(false)
             apply(detector?.resetIdle())
         default:
             break
@@ -319,11 +398,12 @@ final class RecordingSession {
 
     // MARK: - Meeting-end detection
 
-    private func startEndDetection(scheduledEnd: Date?) {
-        detector = MeetingEndDetector(config: .load(), scheduledEnd: scheduledEnd, clock: { [weak self] in self?.clock() ?? .now })
+    private func startEndDetection(scheduledEnd: Date?, forced: Bool = false, hardStopAt: Date? = nil) {
+        detector = MeetingEndDetector(config: .load(), scheduledEnd: scheduledEnd, forced: forced, hardStopAt: hardStopAt,
+                                      clock: { [weak self] in self?.clock() ?? .now })
         endCountdown = nil
         MeetingEndNotifier.shared.session = self
-        if MeetingEndDetector.Config.load().enabled {
+        if MeetingEndDetector.Config.load().enabled || forced {
             Task { await MeetingEndNotifier.shared.requestAuthorizationIfNeeded() }
         }
         detectorTask = Task { [weak self] in
@@ -505,9 +585,22 @@ final class RecordingSession {
         if title.hasPrefix("Meeting · ") { return true }
         guard let split = title.range(of: " — ", options: .backwards) else { return false }
         let head = title[..<split.lowerBound].trimmingCharacters(in: .whitespaces)
-        let date = title[split.upperBound...].split(separator: " ", omittingEmptySubsequences: false)
+        var tail = title[split.upperBound...]
+        // "Dec 3, 9:14 AM" (an Always on conversation), as the Mac's `is_untitled_title`
+        if let comma = tail.range(of: ", "), isClock(tail[comma.upperBound...]) { tail = tail[..<comma.lowerBound] }
+        let date = tail.split(separator: " ", omittingEmptySubsequences: false)
         guard !head.isEmpty, date.count == 2, months.contains(String(date[0])),
               (1...2).contains(date[1].count), let day = Int(date[1]), (1...31).contains(day) else { return false }
+        return true
+    }
+
+    /// "9:14 AM"
+    private static func isClock(_ s: Substring) -> Bool {
+        let parts = s.split(separator: " ", omittingEmptySubsequences: false)
+        guard parts.count == 2, parts[1] == "AM" || parts[1] == "PM" else { return false }
+        let hm = parts[0].split(separator: ":", omittingEmptySubsequences: false)
+        guard hm.count == 2, (1...2).contains(hm[0].count), let h = Int(hm[0]), (1...12).contains(h),
+              hm[1].count == 2, let m = Int(hm[1]), m < 60 else { return false }
         return true
     }
 

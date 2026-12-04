@@ -64,14 +64,25 @@ struct MeetingEndDetector {
     var config: Config
     /// End of the matched calendar event, if any (may arrive mid-recording)
     var scheduledEnd: Date?
+    /// Today recordings (docs/AUTO_RECORDING.md §5.3): automatic stop runs
+    /// whatever "Stop when it's over" says
+    var forced = false
+    /// Today: at this moment (the event's end + 30 min) the countdown is
+    /// shown whatever is happening. "Keep recording" ends it for this recording.
+    private(set) var hardStopAt: Date?
+    /// The countdown running is the hard stop: speech doesn't cancel it
+    private var hardCountdown = false
     private(set) var phase: Phase = .listening
     private(set) var lastSpeechAt: Date
     private(set) var lastLoudAt: Date
     private let clock: () -> Date
 
-    init(config: Config = Config(), scheduledEnd: Date? = nil, clock: @escaping () -> Date = Date.init) {
+    init(config: Config = Config(), scheduledEnd: Date? = nil, forced: Bool = false, hardStopAt: Date? = nil,
+         clock: @escaping () -> Date = Date.init) {
         self.config = config
         self.scheduledEnd = scheduledEnd
+        self.forced = forced
+        self.hardStopAt = hardStopAt
         self.clock = clock
         let now = clock()
         lastSpeechAt = now
@@ -115,6 +126,8 @@ struct MeetingEndDetector {
     /// "Keep recording": cancel any countdown and stay quiet for the snooze period.
     mutating func keepRecording() -> Action {
         let wasCounting = isCountingDown
+        hardStopAt = nil
+        hardCountdown = false
         phase = .snoozed(until: now.addingTimeInterval(config.snooze))
         return wasCounting ? .cancelCountdown : .none
     }
@@ -127,7 +140,7 @@ struct MeetingEndDetector {
     }
 
     mutating func cancelCountdown() -> Action {
-        guard isCountingDown else { return .none }
+        guard isCountingDown, !hardCountdown else { return .none }
         phase = .listening
         return .cancelCountdown
     }
@@ -136,7 +149,7 @@ struct MeetingEndDetector {
 
     mutating func tick() -> Action {
         let now = self.now
-        guard config.enabled else { return cancelCountdown() }
+        guard config.enabled || forced else { return cancelCountdown() }
         switch phase {
         case .ended:
             return .none
@@ -149,6 +162,13 @@ struct MeetingEndDetector {
             phase = .listening
         case .listening:
             break
+        }
+        if let hard = hardStopAt, now >= hard {
+            hardStopAt = nil
+            hardCountdown = true
+            let deadline = now.addingTimeInterval(config.countdown)
+            phase = .countingDown(.calendarEnded, deadline: deadline)
+            return .beginCountdown(.calendarEnded, deadline: deadline)
         }
         guard let reason = evaluate(now) else { return .none }
         let deadline = now.addingTimeInterval(config.countdown)

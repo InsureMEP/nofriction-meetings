@@ -169,6 +169,24 @@ arriving, what Sync remembers), measured from the files.
 - **Space is never saved by deleting a row.** A deleted `Snapshot` or
   `Meeting` row would be deleted on the Mac at the next sync. Only Delete
   recording does that.
+- **Always on audio** ([AUTO_RECORDING.md](AUTO_RECORDING.md) §7.5).
+  While Always on listens, the microphone is written in 5-minute parts
+  (AAC, mono, 16 kHz, 32 kbit/s, about 14 MB an hour) to
+  `Documents/Audio/always-on/<session>/p<N>.m4a`. A conversation's audio is
+  its whole parts, listed in `Meeting.audioPartsJSON` while it is open and
+  joined into `<id>.m4a` when it finishes. Parts nobody spoke in are
+  deleted a minute after they close (nothing is stored while nobody
+  speaks), and parts left by a crash are joined or deleted at the next
+  launch (`AlwaysOnController.recover`). An Always on recording's audio is
+  removed 7 days after it ends, whatever Keep audio for says
+  (`SpacePrune.alwaysOnAudioDue`, at launch and when Storage opens, like
+  Keep audio for); the transcript stays. Meetings keep this page's settings.
+- **Keep Always on for** (Settings → Recording): Forever (default), 1
+  year, 90, 30 or 7 days (`alwaysOnKeep`). Anything but Forever deletes
+  Always on recordings older than that with Delete recording
+  (`SpacePrune.applyAlwaysOnKeep`, the full purge), after a confirmation
+  with the count, 90 seconds after launch and once a day, never while
+  anything records or a conversation is open.
 - **Audio never leaves the iPhone**, so removing it changes nothing on the
   Mac. It can't be played again afterwards; the confirmation says so.
 - **Removed audio is not put back.** A watch recording delivered again is

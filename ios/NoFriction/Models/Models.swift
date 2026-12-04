@@ -92,6 +92,17 @@ final class Meeting {
     /// transcribed. File names and times only; each file is deleted once
     /// transcribed, and with the recording. Optional (no schema version).
     var screenAudioJSON: String?
+    // Today and Always on (docs/AUTO_RECORDING.md §7.2). Optional, so older
+    // stores migrate without a schema version.
+    /// Who started it: nil = the owner; `today`, `always_on` (`StartedBy`)
+    var startedBy: String?
+    /// The Today plan item it recorded (`PlanItem.id`)
+    var planItemID: String?
+    /// An Always on conversation still in 5-minute parts: JSON `[{"file":
+    /// "always-on/<session>/p3.m4a", "offset": seconds}]` (file names under
+    /// Storage.audio and where each starts in the conversation's audio).
+    /// Cleared when the parts are joined into `audioFileName`.
+    var audioPartsJSON: String?
 
     init(title: String, startedAt: Date = .now) {
         self.id = UUID()
@@ -137,6 +148,30 @@ final class Meeting {
     }
 
     var isFromWatch: Bool { source == Source.watch }
+
+    /// `startedBy` values
+    enum StartedBy {
+        static let today = "today"
+        static let alwaysOn = "always_on"
+    }
+    var isAlwaysOn: Bool { startedBy == StartedBy.alwaysOn }
+
+    /// One part of an Always on conversation still in parts.
+    struct AudioPart: Codable, Equatable, Sendable {
+        /// Under Storage.audio
+        var file: String
+        /// Seconds into the conversation's audio
+        var offset: Double
+    }
+    var audioParts: [AudioPart] {
+        get {
+            guard let json = audioPartsJSON, let data = json.data(using: .utf8) else { return [] }
+            return (try? JSONDecoder().decode([AudioPart].self, from: data)) ?? []
+        }
+        set {
+            audioPartsJSON = newValue.isEmpty ? nil : (try? JSONEncoder().encode(newValue)).flatMap { String(data: $0, encoding: .utf8) }
+        }
+    }
 
     /// What the recording is (nil or unknown reads as Meeting).
     var kind: RecordingKind {
@@ -329,6 +364,8 @@ enum Storage {
         MeetingReference.self, MomentMarker.self, StudyMaterial.self,
         MeetingTopic.self, ChatThread.self, ChatThreadMessage.self,
         NotebookItemDone.self,
+        // Today and Always on (docs/AUTO_RECORDING.md §7.2)
+        PlanItem.self, TodayRule.self, DayNote.self,
     ]
 
     /// The app's store. Opened in App.init, before any view, because Apple
@@ -397,4 +434,167 @@ enum PersonNames {
         let name = labels[labels.count - 2]
         return name.split(separator: "-").map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
     }
+}
+
+// MARK: - Today and Always on (docs/AUTO_RECORDING.md §7.2)
+
+/// One meeting of a day's Today plan: the Mac's `autorecord_plan_items`
+/// columns. Calendar data (title, times, link), like a recording's title;
+/// never transcript text. `TodayStore` is its only writer.
+@Model
+final class PlanItem {
+    #Unique<PlanItem>([\.syncID], [\.day, \.eventKey])
+    @Attribute(.unique) var id: String
+    /// Stable across devices (sync, E2)
+    var syncID: String
+    /// Local `YYYY-MM-DD` of the plan
+    var day: String
+    var eventKey: String
+    var eventID: String?
+    var title: String
+    var startAt: Date
+    var endAt: Date
+    var meetingURL: String?
+    var record: Bool
+    /// `TodayPlan.RecordOn`
+    var recordOn: String
+    /// `TodayPlan.Screens` (`none` | `ask` on this device)
+    var screens: String
+    /// `TodayPlan.Why`
+    var why: String
+    var userSet: Bool
+    var recordingKind: String?
+    var notebook: String?
+    /// `TodayPlan.ItemState`
+    var state: String
+    /// `TodayPlan.MissReason`, for Missed
+    var reason: String?
+    /// The recording it made (a `Meeting.id`); nil after that recording was deleted
+    var meetingID: String?
+    var modifiedAt: Date
+
+    init(_ v: TodayPlan.Item) {
+        id = v.id
+        syncID = v.syncID
+        day = v.day
+        eventKey = v.eventKey
+        title = v.title
+        startAt = v.startAt
+        endAt = v.endAt
+        record = v.record
+        recordOn = v.recordOn.rawValue
+        screens = v.screens.rawValue
+        why = v.why.rawValue
+        userSet = v.userSet
+        state = v.state.rawValue
+        modifiedAt = v.modifiedAt
+        update(from: v)
+    }
+
+    func update(from v: TodayPlan.Item) {
+        syncID = v.syncID
+        day = v.day
+        eventKey = v.eventKey
+        eventID = v.eventID
+        title = v.title
+        startAt = v.startAt
+        endAt = v.endAt
+        meetingURL = v.meetingURL
+        record = v.record
+        recordOn = v.recordOn.rawValue
+        screens = v.screens.rawValue
+        why = v.why.rawValue
+        userSet = v.userSet
+        recordingKind = v.recordingKind
+        notebook = v.notebook
+        state = v.state.rawValue
+        reason = v.reason?.rawValue
+        meetingID = v.meetingID
+        modifiedAt = v.modifiedAt
+    }
+
+    var value: TodayPlan.Item {
+        TodayPlan.Item(id: id, syncID: syncID, day: day, eventKey: eventKey, eventID: eventID, title: title,
+                       startAt: startAt, endAt: endAt, meetingURL: meetingURL, record: record,
+                       recordOn: TodayPlan.RecordOn(rawValue: recordOn) ?? .iphone,
+                       screens: TodayPlan.Screens(rawValue: screens) ?? TodayPlan.Screens.none,
+                       why: TodayPlan.Why(rawValue: why) ?? TodayPlan.Why.none, userSet: userSet,
+                       recordingKind: recordingKind, notebook: notebook,
+                       state: itemState, reason: reason.flatMap(TodayPlan.MissReason.init(rawValue:)),
+                       meetingID: meetingID, modifiedAt: modifiedAt)
+    }
+
+    var itemState: TodayPlan.ItemState { TodayPlan.ItemState(rawValue: state) ?? .canceled }
+}
+
+/// A standing Today rule (E1): always or never record a series, a person,
+/// or meetings with a call link. At most 200.
+@Model
+final class TodayRule {
+    #Unique<TodayRule>([\.syncID], [\.kind, \.value])
+    @Attribute(.unique) var id: String
+    var syncID: String
+    /// `TodayPlan.RuleKind`
+    var kind: String
+    /// Series: the external id or event id; person: the lowercased email; call link: ""
+    var value: String
+    /// What the list shows: the title or the person's name
+    var label: String
+    /// `TodayPlan.RuleAction`
+    var action: String
+    var recordOn: String
+    var screens: String
+    var createdAt: Date
+    var modifiedAt: Date
+
+    init(_ r: TodayPlan.Rule) {
+        id = r.id
+        syncID = r.syncID
+        kind = r.kind.rawValue
+        value = r.value
+        label = r.label
+        action = r.action.rawValue
+        recordOn = r.recordOn.rawValue
+        screens = r.screens.rawValue
+        createdAt = r.createdAt
+        modifiedAt = r.modifiedAt
+    }
+
+    var rule: TodayPlan.Rule? {
+        guard let kind = TodayPlan.RuleKind(rawValue: kind), let action = TodayPlan.RuleAction(rawValue: action) else { return nil }
+        return TodayPlan.Rule(id: id, syncID: syncID, kind: kind, value: value, label: label, action: action,
+                              recordOn: TodayPlan.RecordOn(rawValue: recordOn) ?? .iphone,
+                              screens: TodayPlan.Screens(rawValue: screens) ?? TodayPlan.Screens.none,
+                              createdAt: createdAt, modifiedAt: modifiedAt)
+    }
+}
+
+/// Your day (E3, Pro): one page of notes for a day, made from that day's
+/// recordings. Text made from transcripts, so it joins the Delete and Strike
+/// purge (`DayNoteStore.purge`, docs/REDACTION.md). Not synced.
+@Model
+final class DayNote {
+    @Attribute(.unique) var id: UUID
+    /// Local `YYYY-MM-DD`
+    @Attribute(.unique) var day: String
+    /// Empty after a purge removed it (`removedNote` says why)
+    var markdown: String
+    var modelUsed: String?
+    var createdAt: Date
+    /// The recordings it was made from (`Meeting.id` strings)
+    var sourceMeetingIDs: [String] = []
+    /// `edited`: a Delete or Strike in one of its recordings removed it
+    var removedNote: String?
+
+    init(day: String, markdown: String, modelUsed: String?, sourceMeetingIDs: [String], createdAt: Date = .now) {
+        self.id = UUID()
+        self.day = day
+        self.markdown = markdown
+        self.modelUsed = modelUsed
+        self.createdAt = createdAt
+        self.sourceMeetingIDs = sourceMeetingIDs
+    }
+
+    static let removedMarker = "Your day was removed because a recording changed. Make again."
+    var wasRemoved: Bool { removedNote != nil && markdown.isEmpty }
 }

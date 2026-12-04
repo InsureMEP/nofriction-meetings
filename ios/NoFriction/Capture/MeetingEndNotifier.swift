@@ -69,6 +69,23 @@ final class MeetingEndNotifier: NSObject, UNUserNotificationCenterDelegate {
             }
             return
         }
+        // Today (docs/AUTO_RECORDING.md §7.3): "<title> is starting": the tap records it, no sheet
+        if response.notification.request.content.categoryIdentifier == TodayScheduler.category {
+            let id = response.notification.request.content.userInfo[TodayScheduler.itemKey] as? String
+            await MainActor.run {
+                AppRouter.shared.tab = .now
+                AppRouter.shared.todayStartRequested = id
+            }
+            return
+        }
+        // Always on stopped (a call, battery, quiet hours over): the tap turns it back on
+        if response.notification.request.content.categoryIdentifier == AlwaysOnController.notificationCategory {
+            await MainActor.run {
+                AppRouter.shared.tab = .now
+                AppRouter.shared.alwaysOnResumeRequested = true
+            }
+            return
+        }
         // "BIO 101 usually starts about now.": the Record tab, with its card showing
         if response.notification.request.content.categoryIdentifier == RoutineReminders.category {
             let notebook = response.notification.request.content.userInfo[RoutineReminders.notebookKey] as? String
@@ -90,6 +107,8 @@ final class MeetingEndNotifier: NSObject, UNUserNotificationCenterDelegate {
     /// The same for a routine reminder: the Record tab has its Up next card.
     nonisolated func userNotificationCenter(_: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
         let category = notification.request.content.categoryIdentifier
-        return category == Self.category || category == RoutineReminders.category ? [] : [.banner, .sound]
+        // A Today start in front: the app starts it itself
+        return category == Self.category || category == RoutineReminders.category || category == TodayScheduler.category
+            ? [] : [.banner, .sound]
     }
 }

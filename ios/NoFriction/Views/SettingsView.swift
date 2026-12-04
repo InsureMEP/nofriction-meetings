@@ -565,6 +565,8 @@ struct SettingsView: View {
                 AIEndpointSection(model: connect)
                 savedSection
                 recordingSection
+                // Today and Always on (docs/AUTO_RECORDING.md §5.1, §5.5)
+                TodaySettingsSection()
                 AppleWatchSection()
                 SyncSection()
                 SpaceSection()

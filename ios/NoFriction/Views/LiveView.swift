@@ -18,7 +18,10 @@ struct LiveView: View {
     @State private var showClassNotice = false
     // v2 (docs/design/FADELL_V2.md): Up next, the note line, starts from outside the app
     @Environment(AppRouter.self) private var router
+    @Environment(TodayStore.self) private var today
     @Environment(\.modelContext) private var context
+    /// Copy recording notice: a moment of "Copied"
+    @State private var noticeCopied = false
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage(Onboarding.completedKey) private var onboardingCompleted = false
     /// The one suggestion on the idle screen (calendar event now, else the routine)
@@ -65,6 +68,13 @@ struct LiveView: View {
                 if showClassNotice {
                     ClassNoticeBanner { showClassNotice = false }
                 }
+                // A Today item with Screens "Ask me" (docs/AUTO_RECORDING.md §7.4)
+                if session.isActive, session.offersScreenCapture, !screenCapture.isCapturing {
+                    CaptureScreenOffer(capture: {
+                        session.dismissScreenCaptureOffer()
+                        screenCapture.presentPicker()
+                    }, dismiss: { session.dismissScreenCaptureOffer() })
+                }
                 // Idle: one card when something is starting, with the answer on its button
                 if session.phase == .idle {
                     if let upNext {
@@ -78,6 +88,9 @@ struct LiveView: View {
                             router.reminderPlan.shouldAsk = false
                         })
                     }
+                    // Today's meetings and Always on (docs/AUTO_RECORDING.md §7)
+                    TodayCard()
+                    AlwaysOnCard()
                 }
                 TranscriptStream(meeting: session.meeting, partial: session.partial, phase: session.phase)
                 // The recording notice is the sheet on the first Record (once); no standing caption
@@ -185,6 +198,16 @@ struct LiveView: View {
             .onAppear { Task { @MainActor in takeRequests() } }
             .onChange(of: router.recordPrefill) { _, _ in takeRequests() }
             .onChange(of: router.quickStartRequested) { _, _ in takeRequests() }
+            // The Live Activity's Capture screen
+            .onChange(of: router.captureScreenRequested) { _, asked in
+                guard asked else { return }
+                router.captureScreenRequested = false
+                guard session.isActive, !screenCapture.isCapturing else { return }
+                Task {
+                    try? await Task.sleep(for: .milliseconds(400))
+                    screenCapture.presentPicker()
+                }
+            }
         }
     }
 
@@ -213,8 +236,12 @@ struct LiveView: View {
             let events = CalendarService.shared.events(from: now.addingTimeInterval(-6 * 3600), to: now.addingTimeInterval(3600))
             event = UpNext.event(events, recordings: recorded, now: now)
         }
+        // A meeting Today records is Today's, not a suggestion (docs/AUTO_RECORDING.md §6.4)
+        let todays = Set(today.isEnabled ? today.items.filter { $0.record && $0.itemState == .planned }.compactMap { item in
+            item.eventID.map { UpNext.calendarKey($0, start: item.startAt) }
+        } : [])
         let found = UpNext.choose(event: event, routine: routine, now: now, calendar: calendar) {
-            UpNextDismissals.isHidden($0, now: now, calendar: calendar)
+            todays.contains($0) || UpNextDismissals.isHidden($0, now: now, calendar: calendar)
         }
         // What you said you'd do, before you walk in: read from the notes that exist, no AI
         let open = found?.notebook.map { notebook in
@@ -333,6 +360,23 @@ struct LiveView: View {
             }
             if session.isActive || screenCapture.isCapturing {
                 ScreenCaptureRow().padding(.top, 4)
+            }
+            if session.isActive {
+                // E7: for the meeting chat (no clipboard from a Live Activity)
+                Button {
+                    UIPasteboard.general.string = RecordingNoticeText.current
+                    noticeCopied = true
+                    Task {
+                        try? await Task.sleep(for: .seconds(2))
+                        noticeCopied = false
+                    }
+                } label: {
+                    Label(noticeCopied ? "Copied" : "Copy recording notice", systemImage: noticeCopied ? "checkmark" : "doc.on.doc")
+                        .font(.subheadline)
+                }
+                .buttonStyle(.borderless)
+                .padding(.top, 4)
+                .accessibilityIdentifier("copy-recording-notice")
             }
             if let people = session.meeting?.people, !people.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -967,5 +1011,27 @@ struct CameraPicker: UIViewControllerRepresentable {
             parent.onFinish(nil)
             parent.dismiss()
         }
+    }
+}
+
+/// A Today item with Screens "Ask me": iOS starts screen capture only from
+/// a tap on Apple's sheet (docs/AUTO_RECORDING.md §7.4).
+private struct CaptureScreenOffer: View {
+    let capture: () -> Void
+    let dismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "rectangle.on.rectangle").foregroundStyle(Theme.accent).accessibilityHidden(true)
+            Text("Capture the screen too?").font(.subheadline)
+            Spacer()
+            Button("Capture screen", action: capture).font(.subheadline.weight(.semibold))
+            Button(action: dismiss) { Image(systemName: "xmark") }
+                .accessibilityLabel("Not now")
+        }
+        .padding(12)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
+        .padding(.horizontal, 16)
+        .padding(.bottom, 6)
     }
 }

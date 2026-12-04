@@ -20,12 +20,16 @@ enum RecordingDeletion {
         // An Apple Watch recording: any copy still staged from the watch goes
         // too, and the import log keeps a re-delivery from bringing it back
         if let id = meeting.sourceRecordingID.flatMap(UUID.init(uuidString:)) { WatchInbox.shared.remove(id) }
+        // An Always on conversation still in 5-minute parts (docs/AUTO_RECORDING.md §10.1)
+        for part in meeting.audioParts { try? FileManager.default.removeItem(at: Storage.audio.appending(path: part.file)) }
         for s in meeting.snapshots { try? FileManager.default.removeItem(at: s.fileURL) }
         // Screen capture: app audio still waiting to be transcribed, and any
         // broadcast files of this recording still in the shared container
         screenCapture?.purge(meeting)
         // Chat answers that cited this recording go with it (docs/TOPICS_AND_CHAT.md)
         ChatStore.purge(meetingID: meeting.id, title: meeting.title, deleted: true, context: context)
+        // Your day notes made from it go too (docs/AUTO_RECORDING.md §10.1)
+        DayNoteStore.purge(meetingID: meeting.id, context: context)
         context.delete(meeting)
         try? context.save()
     }

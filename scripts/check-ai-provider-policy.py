@@ -293,7 +293,7 @@ def audit(root):
     # --- Hosts only in the tables; no credential literals; no env! keys ----
     paths = []
     for folder in ('src', 'src-tauri/src', 'ios/NoFriction', 'ios/Shared', 'ios/NoFrictionWatch', 'ios/NoFrictionTests',
-                   'ios/NoFrictionBroadcast', 'ios/ScreenCaptureShared'):
+                   'ios/NoFrictionBroadcast', 'ios/ScreenCaptureShared', 'ios/NoFrictionWidgets'):
         paths.extend(p for p in (root / folder).rglob('*') if p.is_file() and p.suffix in {'.rs', '.ts', '.tsx', '.swift'})
     paths.extend(root / 'src-tauri' / name for name in ('tauri.conf.json', 'tauri.mas.conf.json', 'build.rs'))
     tables = {str(root / MAC_TABLE[0]): MAC_TABLE, str(root / IOS_TABLE[0]): IOS_TABLE}
@@ -599,6 +599,27 @@ def audit(root):
     for path in (root / 'ios/NoFrictionWatch').rglob('*.swift'):
         text = path.read_text()
         need(not re.search(r'\b(?:URLSession|URLRequest|NWConnection|SFSpeechRecognizer|SpeechAnalyzer)\b', text), f'Watch app must not make network or speech requests: {path.relative_to(root)}')
+    # 2. The iPhone widget extension (docs/AUTO_RECORDING.md §7.6, §10.4): the
+    #    Live Activity and the Control Center controls only draw; their intents
+    #    run in the app. No network and no AI client, in its code or the
+    #    intents file it shares with the app.
+    widget_files = sorted((root / 'ios/NoFrictionWidgets').rglob('*.swift')) + [root / 'ios/Shared/RecordingActivity.swift']
+    need(len(widget_files) > 1 and widget_files[-1].exists(), 'iPhone widget extension sources missing (ios/NoFrictionWidgets)')
+    widget_forbidden = re.compile(r'\b(?:URLSession\w*|URLRequest|NSURLConnection|NWConnection|NWListener|NWBrowser|NWEndpoint'
+                                  r'|AIClient|AIEndpoint|AISettings|AIProvider|MeetingAI|ChatAI|NotesAI|StudyAI|liveComplete)\b')
+    for path in widget_files:
+        if path.exists():
+            need(not widget_forbidden.search(path.read_text()),
+                 f'iPhone widget extension must not use network APIs or the AI client: {path.relative_to(root)}')
+    need(re.search(r'NoFrictionWidgets:\s*\n\s*type:\s*app-extension', project), 'iOS project must define the NoFrictionWidgets extension')
+    widgets_block = project.split('NoFrictionWidgets:\n', 1)[-1].split('\n\n', 1)[0]
+    need(not re.search(r'com\.apple\.developer\.networking|network', widgets_block, re.I),
+         'iPhone widget extension must not request network entitlements')
+    # 1. The watch widget extension (complication, §8.6) gets the watch rule
+    for path in (root / 'ios/NoFrictionWatchWidgets').rglob('*.swift'):
+        text = path.read_text()
+        need(not re.search(r'\b(?:URLSession|URLRequest|NWConnection|SFSpeechRecognizer|SpeechAnalyzer)\b', text),
+             f'Watch widget extension must not make network or speech requests: {path.relative_to(root)}')
     # The screen-capture broadcast extension (docs/SCREEN_CAPTURE_IOS.md) sees
     # everything on screen: it writes to the App Group container and nothing
     # else. No network API of any kind, in its code or the code it shares.

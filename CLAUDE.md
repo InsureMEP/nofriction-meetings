@@ -412,6 +412,13 @@ these rules apply.
     by itself: the **Start Recording** shortcut opens the app first, and a
     request made during first-run setup is dropped. What the iPhone does
     differently and what was never run on a device: FADELL_V2.md §9.
+    Exception, Today and Always on (docs/AUTO_RECORDING.md §7.3): only when
+    the owner turned them on and accepted their notice on this device,
+    Today starts a ticked meeting in the foreground or under Always on (no
+    notice-free path: `TodayStore` and `AlwaysOnController` refuse, and so
+    do the controls' intents), and Always on comes back on only at a
+    foreground launch. Today's notification permission is asked after its
+    notice's **Continue**.
 - Two Mac flavors must always build: the default (Developer ID DMG) and
   `--features mas` (sandboxed Mac App Store build). In `mas`: no ffmpeg,
   Accessibility, osascript, shell plugin or `.env`; Pro gating goes through
