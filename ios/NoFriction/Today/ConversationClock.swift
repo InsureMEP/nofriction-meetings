@@ -57,6 +57,16 @@ struct ConversationClock: Equatable, Sendable {
         if case .open(_, let started, let last) = state { state = .open(id: newID, started: started, lastSpeech: last) }
     }
 
+    /// The open conversation `deleted` was deleted: drop it without
+    /// finishing it, so the next kept line opens a new one. True when it was
+    /// the open one (the Mac's `ConversationClock::forget`).
+    @discardableResult
+    mutating func forget(_ deleted: String) -> Bool {
+        guard conversation == deleted else { return false }
+        state = .idle
+        return true
+    }
+
     private static func endsAt(started: Date, last: Date, now: Date, timeZone: TimeZone) -> Bool {
         now.timeIntervalSince(last) >= silenceEnd
             || !TodayPlan.gregorian(timeZone).isDate(now, inSameDayAs: started)

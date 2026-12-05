@@ -40,6 +40,11 @@ final class TodayScheduler {
         var schedule: @MainActor ([UNNotificationRequest]) async -> Void
         var notify: @MainActor (_ id: String, _ title: String, _ body: String) -> Void
         var tickInterval: Duration = .seconds(15)
+        /// Settings → Quiet hours ("off" or "HH:MM-HH:MM")
+        var quietHours: @MainActor () -> String = {
+            UserDefaults.standard.string(forKey: AlwaysOnController.Keys.quietHours) ?? QuietHours.off
+        }
+        var timeZone: () -> TimeZone = { .current }
     }
 
     let store: TodayStore
@@ -47,7 +52,10 @@ final class TodayScheduler {
     @ObservationIgnored private var lastTick: Date?
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var ticking = false
-
+    /// Quiet hours started (automatic Your day, §5.7), whether Always on listens or not
+    @ObservationIgnored var onQuietHoursStarted: ((Date) -> Void)?
+    /// Whether the last check was in quiet hours (nil before the first)
+    @ObservationIgnored private var wasQuiet: Bool?
     init(store: TodayStore, env: Env) {
         self.store = store
         self.env = env
@@ -61,6 +69,7 @@ final class TodayScheduler {
 
     /// Once: what's due, then act on it.
     func tick() async {
+        noticeQuietHours()
         guard store.isEnabled, !ticking else { return }
         ticking = true
         defer { ticking = false }
@@ -96,6 +105,15 @@ final class TodayScheduler {
                 break
             }
         }
+    }
+
+    /// Quiet hours starting, seen at every check (the Mac's
+    /// `day_notes::auto::tick_app`). A launch already in quiet hours isn't a start.
+    private func noticeQuietHours() {
+        let now = env.now()
+        let quiet = (try? QuietHours.contains(env.quietHours(), now: now, timeZone: env.timeZone())) == true
+        if wasQuiet == false, quiet { onQuietHoursStarted?(now) }
+        wasQuiet = quiet
     }
 
     /// A notification's tap, or a due check: start this item now (no sheet).

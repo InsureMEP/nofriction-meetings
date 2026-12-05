@@ -642,7 +642,8 @@ pub mod run {
     const SETTLE_AFTER_STOP: std::time::Duration = std::time::Duration::from_secs(12);
 
     const WAIT_STEP: std::time::Duration = std::time::Duration::from_secs(5);
-    /// A recording that outlasts this isn't waited for (make the notes by hand).
+    /// A recording that outlasts this isn't waited for (make the notes by
+    /// hand); open Always on conversations are waited for without a limit.
     const MAX_WAIT_FOR_STOP: std::time::Duration = std::time::Duration::from_secs(6 * 3600);
 
     /// Take the recording's one notes slot (released when the guard drops)
@@ -788,25 +789,22 @@ pub mod run {
             // Nothing automatic runs while a recording does (a new segment or
             // the next meeting, or an Always on conversation, may already have
             // started): wait for it to stop
-            let mut waited = std::time::Duration::ZERO;
-            while crate::recording_state::active_for(&state).records_now() {
-                if waited.is_zero() {
-                    let label = "Waiting for the recording to stop…";
-                    if let Some(l) = RUNNING.lock().get_mut(&meeting_id) {
-                        *l = label.to_string();
-                    }
-                    let _ = app.emit(
-                        PROGRESS_EVENT,
-                        serde_json::json!({ "meetingId": meeting_id, "label": label, "done": 0, "total": 1 }),
-                    );
+            // (only a recording's wait counts toward the give-up)
+            if crate::recording_state::active_for(&state).records_now() {
+                let label = "Waiting for the recording to stop…";
+                if let Some(l) = RUNNING.lock().get_mut(&meeting_id) {
+                    *l = label.to_string();
                 }
-                tokio::time::sleep(WAIT_STEP).await;
-                waited += WAIT_STEP;
-                if waited >= MAX_WAIT_FOR_STOP {
-                    drop(guard);
-                    let _ = app.emit(DONE_EVENT, serde_json::json!({ "meetingId": meeting_id, "ok": false }));
-                    return;
-                }
+                let _ = app.emit(
+                    PROGRESS_EVENT,
+                    serde_json::json!({ "meetingId": meeting_id, "label": label, "done": 0, "total": 1 }),
+                );
+            }
+            let waits = || crate::recording_state::active_for(&state).waits();
+            if !crate::study::wait_for_stop(waits, WAIT_STEP, MAX_WAIT_FOR_STOP).await {
+                drop(guard);
+                let _ = app.emit(DONE_EVENT, serde_json::json!({ "meetingId": meeting_id, "ok": false }));
+                return;
             }
             let result = run_reserved(&app, &state, &meeting_id, &settings.meeting_report_prompt, "auto-report", true).await;
             drop(guard);

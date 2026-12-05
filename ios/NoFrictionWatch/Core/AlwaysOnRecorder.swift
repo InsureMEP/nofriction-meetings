@@ -50,6 +50,10 @@ final class AlwaysOnRecorder {
     }
     /// The iPhone's quiet hours (application context)
     @ObservationIgnored var quietHours: () -> String = { QuietHours.off }
+    /// The microphone permission, and the microphone writing parts from the
+    /// session's first part file (nil: the engine and its tap). Tests replace them.
+    @ObservationIgnored var requestMicrophone: () async -> Bool = { await AVAudioApplication.requestRecordPermission() }
+    @ObservationIgnored var startMicrophone: ((_ session: UUID, _ url: URL) throws -> Void)?
     /// Every closed part (the §13.1 spike logs them)
     @ObservationIgnored var onPartClosed: ((AlwaysOnStateMachine.ClosedPart, Double) -> Void)?
     /// Listening started or stopped (the complication's state)
@@ -87,7 +91,7 @@ final class AlwaysOnRecorder {
             notice = reason.message
             return false
         }
-        guard await AVAudioApplication.requestRecordPermission() else {
+        guard await requestMicrophone() else {
             notice = "Microphone access is off. Turn it on in the Watch app on your iPhone → Privacy → Microphone."
             WatchHaptics.play(.failure, discreet: discreet)
             return false
@@ -95,24 +99,11 @@ final class AlwaysOnRecorder {
         let session = UUID()
         let url = store.beginAlwaysOn(session: session, startedAt: now)
         do {
-            let audio = AVAudioSession.sharedInstance()
-            try audio.setCategory(.record, mode: .default, options: [])
-            try audio.setActive(true)
-            let engine = AVAudioEngine()
-            let input = engine.inputNode
-            let format = input.outputFormat(forBus: 0)
-            try writer.begin(directory: store.directory, session: session, url: url, inputFormat: format,
-                             partSeconds: AlwaysOnStateMachine.partSeconds)
-            let writer = self.writer
-            input.installTap(onBus: 0, bufferSize: 4096, format: format) { [weak self] buffer, _ in
-                // The audio thread: write, and on a rotation tell the main actor
-                if writer.write(buffer) {
-                    Task { @MainActor in self?.drainClosedParts() }
-                }
+            if let startMicrophone {
+                try startMicrophone(session, url)
+            } else {
+                try startEngine(session: session, url: url)
             }
-            engine.prepare()
-            try engine.start()
-            self.engine = engine
             try machine.start(session: session, at: now)
         } catch {
             engine?.stop()
@@ -132,6 +123,27 @@ final class AlwaysOnRecorder {
         WatchHaptics.play(.start, discreet: discreet)
         onChange?()
         return true
+    }
+
+    private func startEngine(session: UUID, url: URL) throws {
+        let audio = AVAudioSession.sharedInstance()
+        try audio.setCategory(.record, mode: .default, options: [])
+        try audio.setActive(true)
+        let engine = AVAudioEngine()
+        let input = engine.inputNode
+        let format = input.outputFormat(forBus: 0)
+        try writer.begin(directory: store.directory, session: session, url: url, inputFormat: format,
+                         partSeconds: AlwaysOnStateMachine.partSeconds)
+        let writer = self.writer
+        input.installTap(onBus: 0, bufferSize: 4096, format: format) { [weak self] buffer, _ in
+            // The audio thread: write, and on a rotation tell the main actor
+            if writer.write(buffer) {
+                Task { @MainActor in self?.drainClosedParts() }
+            }
+        }
+        engine.prepare()
+        try engine.start()
+        self.engine = engine
     }
 
     /// Every stop: Turn off, a call, battery, storage, quiet hours. The part

@@ -6,7 +6,14 @@ import SwiftData
 /// recording's Delete and by Sync when the Mac deleted it (docs/SYNC.md).
 @MainActor
 enum RecordingDeletion {
+    /// Always on on this iPhone (the one listening), told first when its open
+    /// conversation is deleted (docs/AUTO_RECORDING.md §10.1)
+    static weak var alwaysOn: AlwaysOnController?
+
     static func delete(_ meeting: Meeting, context: ModelContext, redactions: RedactionCenter?, screenCapture: ScreenCaptureCenter?) {
+        // The open Always on conversation: it stops being written (its part
+        // being written is closed) before its files go
+        alwaysOn?.forget(meeting.id)
         redactions?.discardPending(for: meeting)
         // A package made for sharing holds a copy of it (docs/EXPORT.md)
         ExportPackage.clearWorkFolder()

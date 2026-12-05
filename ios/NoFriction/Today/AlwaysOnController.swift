@@ -224,6 +224,9 @@ final class AlwaysOnController {
     @ObservationIgnored private var nextPartIndex = 0
     @ObservationIgnored private var tickTask: Task<Void, Never>?
     @ObservationIgnored private var interruptionObserver: NSObjectProtocol?
+    /// When the open conversation was deleted: lines said before it (the
+    /// recognizer hands them over a moment late) go with it
+    @ObservationIgnored private var forgotAt: Date?
 
     init(context: ModelContext, env: Env = .live()) {
         self.context = context
@@ -305,6 +308,7 @@ final class AlwaysOnController {
         self.capture = capture
         status = .listening
         listeningSince = env.now()
+        RecordingDeletion.alwaysOn = self
         observeInterruptions()
         RecordingActivityCenter.shared.alwaysOnStarted(at: listeningSince ?? .now)
         Task { await startEngineSession() }
@@ -483,6 +487,7 @@ final class AlwaysOnController {
         let at = session.base + (audioOffset ?? max(0, start.timeIntervalSince(session.startedAt)))
         let meetingID: UUID, origin: Double
         if session === current, status == .listening {
+            if let forgotAt, start < forgotAt { return }
             handle(clock.segment(at: start, kept: true, timeZone: env.timeZone()), restart: false, openingAt: at)
             clock.extend(start.addingTimeInterval(max(0, duration)), timeZone: env.timeZone())
             guard let open else { return }
@@ -656,6 +661,23 @@ final class AlwaysOnController {
             }
             self.sweepParts(force: false)
         })
+    }
+
+    /// Recording `id` was deleted (its Delete, or the Mac's through Sync;
+    /// `RecordingDeletion` calls this before removing its files). When it is
+    /// the open conversation it is dropped without finishing: the part being
+    /// written is closed so the Delete removes all of its audio, lines said
+    /// before now are dropped, and the next kept line opens a new one.
+    func forget(_ id: UUID) {
+        guard let conversation = open, conversation.meetingID == id else { return }
+        open = nil
+        conversationID = nil
+        clock.forget(id.uuidString)
+        forgotAt = env.now()
+        if current?.conversation?.id == id { current?.conversation = nil }
+        if openPart.map({ $0 <= conversation.lastPart }) == true { capture?.rotatePart() }
+        // Its parts are the recording's: the Delete removes them
+        for i in conversation.firstPart...conversation.lastPart { parts[i] = nil }
     }
 
     /// Test hook: every join started so far is done.

@@ -616,6 +616,9 @@ pub mod live {
         pending: Vec<ClockEvent>,
         /// The conversation finished last and when (late lines go there)
         last_finished: Option<(String, DateTime<Utc>)>,
+        /// When the open conversation was deleted: lines said before it
+        /// (Whisper hands them over a few seconds late) are dropped
+        forgot_at: Option<DateTime<Utc>>,
         launched: bool,
     }
 
@@ -635,6 +638,7 @@ pub mod live {
                 save_failed: false,
                 pending: Vec::new(),
                 last_finished: None,
+                forgot_at: None,
                 launched: false,
             }
         }
@@ -875,6 +879,10 @@ pub mod live {
                     })
                     .map(|(id, _)| id.clone());
             }
+            // Said before the open conversation was deleted: it goes with it
+            if st.forgot_at.is_some_and(|t| at < t) {
+                return None;
+            }
             let events = st.clock.segment(host.local(at), true);
             for e in &events {
                 if let ClockEvent::Finished {
@@ -948,13 +956,16 @@ pub mod live {
         }
 
         /// Recording `meeting_id` was deleted. When it is the open
-        /// conversation, it is dropped without `finish_meeting` and the next
-        /// kept line opens a new one; late lines and pending finishes for it
-        /// are forgotten too.
+        /// conversation, it is dropped without `finish_meeting`, lines said
+        /// before the Delete are dropped, and the next kept line opens a new
+        /// one; late lines and pending finishes for it are forgotten too.
         pub fn forget(&self, host: &dyn Host, meeting_id: &str) {
             let (was_open, capturing) = {
                 let mut st = self.st.lock();
                 let was_open = st.clock.forget(meeting_id);
+                if was_open {
+                    st.forgot_at = Some(host.now());
+                }
                 st.pending.retain(
                     |e| !matches!(e, ClockEvent::Finished { id: Some(id), .. } if id == meeting_id),
                 );
@@ -2152,7 +2163,11 @@ mod tests {
         assert_eq!(live.status().conversation, None);
         assert_eq!(*f.active.lock(), Some(None), "still listening");
         assert_eq!(live.status().state, "listening");
-        let next = live.conversation_for(&f, f.at(0)).unwrap();
+        // Lines said before the Delete that Whisper hands over after it go with it
+        assert_eq!(live.conversation_for(&f, f.at(-5)), None);
+        assert_eq!(live.status().conversation, None);
+        assert_eq!(f.rows.lock().len(), 1, "no row for them");
+        let next = live.conversation_for(&f, f.at(1)).unwrap();
         assert_ne!(next, first, "the next kept line opens a new conversation");
         assert_eq!(f.rows.lock().len(), 2);
         f.run(&live, 11 * 60).await;

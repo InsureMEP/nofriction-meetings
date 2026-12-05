@@ -206,6 +206,50 @@ final class AlwaysOnControllerTests: XCTestCase {
         XCTAssertEqual(try context.fetch(FetchDescriptor<Meeting>()).count, 0)
     }
 
+    func testDeletingTheOpenConversationLetsTheNextLineOpenANewOne() async throws {
+        let c = make()
+        try await c.turnOn(noticeAccepted: true)
+        try await waitForTranscriber(1)
+        say(c, "The vendor call moved to Wednesday at ten.", at: 10, base: 0)
+        let deleted = try XCTUnwrap(try context.fetch(FetchDescriptor<Meeting>()).first)
+        let deletedID = deleted.id
+        XCTAssertEqual(c.conversationID, deletedID)
+        let deletedParts = deleted.audioParts.map(\.file)
+        XCTAssertEqual(deletedParts.map { ($0 as NSString).lastPathComponent }, ["p0.m4a"], "the part being written")
+        // Another recording's Delete changes nothing
+        c.forget(UUID())
+        XCTAssertEqual(c.conversationID, deletedID)
+        capture.heard = 20
+        now = t0.addingTimeInterval(20)
+        XCTAssertTrue(RecordingDeletion.alwaysOn === c, "the listening controller is told")
+        RecordingDeletion.delete(deleted, context: context, redactions: nil, screenCapture: nil)
+        XCTAssertNil(c.conversationID)
+        XCTAssertEqual(c.status, .listening, "still listening")
+        // Its part was closed and handed to the Delete (which removes it from
+        // Storage.audio); the engine writes a new part
+        XCTAssertFalse(c.partFilesOnDisk.contains { deletedParts.contains($0) })
+        XCTAssertEqual(c.partFilesOnDisk.map { ($0 as NSString).lastPathComponent }, ["p1.m4a"], "a new part is being written")
+        // A line said before the Delete that arrives after it goes with it
+        say(c, "And the budget is final.", at: 15, base: 0)
+        XCTAssertEqual(try context.fetch(FetchDescriptor<Meeting>()).count, 0)
+        XCTAssertNil(c.conversationID)
+        // The next kept line opens a new conversation, in the new part
+        say(c, "Let's pick the venue for the offsite.", at: 30, base: 0)
+        let next = try XCTUnwrap(try context.fetch(FetchDescriptor<Meeting>()).first)
+        XCTAssertNotEqual(next.id, deletedID)
+        XCTAssertEqual(c.conversationID, next.id)
+        XCTAssertEqual(next.orderedSegments.count, 1)
+        XCTAssertEqual(next.audioParts.map { ($0.file as NSString).lastPathComponent }, ["p1.m4a"])
+        XCTAssertEqual(next.orderedSegments.first?.audioOffset ?? -1, 10, accuracy: 0.001, "seconds into its own audio")
+        // A typed note goes into it, and only it is finished
+        XCTAssertNotNil(c.addNote("Ask Sam about catering"))
+        now = t0.addingTimeInterval(34 + 600)
+        c.tick()
+        await c.settle()
+        XCTAssertEqual(joinedLog().map(\.to), ["\(next.id.uuidString).m4a"], "the deleted one is never finished")
+        XCTAssertNil(c.conversationID)
+    }
+
     func testAnInterruptionThatCantResumeStopsAndSaysSo() async throws {
         let c = make()
         try await c.turnOn(noticeAccepted: true)

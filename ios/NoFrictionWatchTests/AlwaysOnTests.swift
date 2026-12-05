@@ -277,6 +277,53 @@ final class AlwaysOnTransferTests: XCTestCase {
 
 /// The transfer contract additions (§8.2): `v` stays 1, every key is
 /// optional, and what a first-version iPhone parser reads is unchanged.
+/// §8.1: Discreet works for Always on as it does for recordings.
+@MainActor
+final class AlwaysOnDiscreetTests: XCTestCase {
+    private var dir: URL!
+    private var wasDiscreet = false
+
+    override func setUp() async throws {
+        dir = URL.temporaryDirectory.appending(path: "nf-watch-always-on-discreet-\(UUID().uuidString)", directoryHint: .isDirectory)
+        wasDiscreet = DiscreetSetting.isOn()
+    }
+
+    override func tearDown() async throws {
+        DiscreetSetting.set(wasDiscreet)
+        try? FileManager.default.removeItem(at: dir)
+    }
+
+    private func recorder() -> AlwaysOnRecorder {
+        let store = WatchRecordingStore(directory: dir)
+        let recorder = AlwaysOnRecorder(store: store, queue: WatchTransferQueue(store: store, transport: AlwaysOnTransferTests.Transport()))
+        recorder.requestMicrophone = { true }
+        recorder.startMicrophone = { _, _ in }
+        recorder.battery = { 1 }
+        recorder.freeBytes = { 50_000_000_000 }
+        return recorder
+    }
+
+    func testTheRememberedDiscreetChoiceIsTakenAtStartAndResetOnStop() async throws {
+        let r = recorder()
+        DiscreetSetting.set(true)
+        let started = await r.start()
+        XCTAssertTrue(started)
+        XCTAssertTrue(r.isListening)
+        XCTAssertTrue(r.discreet, "the remembered choice")
+        DiscreetSetting.set(false)
+        XCTAssertTrue(r.discreet, "taken at the start: changing it later doesn't change this run")
+        r.stop(.user)
+        XCTAssertFalse(r.isListening)
+        XCTAssertFalse(r.discreet, "reset on stop")
+        // Not remembered: the normal screen
+        let again = await r.start()
+        XCTAssertTrue(again)
+        XCTAssertFalse(r.discreet)
+        r.stop(.user)
+        XCTAssertFalse(r.discreet)
+    }
+}
+
 final class WatchTransferAdditionsTests: XCTestCase {
     private let t0 = Date(timeIntervalSince1970: 1_790_000_000)
 

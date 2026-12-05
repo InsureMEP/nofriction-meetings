@@ -212,6 +212,30 @@ final class TodaySchedulerTests: XCTestCase {
         XCTAssertEqual(started, [store.items.first?.id].compactMap { $0 }, "the microphone is on: it starts by itself")
     }
 
+    func testQuietHoursStartingIsSeenWithAlwaysOnOff() async throws {
+        let (store, scheduler) = try make()
+        var quietStarts: [Date] = []
+        scheduler.onQuietHoursStarted = { quietStarts.append($0) }
+        scheduler.env.quietHours = { "22:00-07:00" }
+        scheduler.env.timeZone = { TimeZone(identifier: "America/Los_Angeles")! }
+        // Already in quiet hours at the first check: not a start
+        now = TodayStoreTests.date("2026-12-04T07:00:00Z")
+        await scheduler.tick()
+        XCTAssertTrue(quietStarts.isEmpty)
+        now = TodayStoreTests.date("2026-12-04T17:00:00Z")
+        await scheduler.tick()
+        XCTAssertTrue(quietStarts.isEmpty, "9 AM: not quiet")
+        // 22:00 in Los Angeles, Always on off and Today off: seen once
+        try store.setEnabled(false)
+        alwaysOn = false
+        now = TodayStoreTests.date("2026-12-05T06:00:00Z")
+        await scheduler.tick()
+        XCTAssertEqual(quietStarts, [now])
+        now = now.addingTimeInterval(15)
+        await scheduler.tick()
+        XCTAssertEqual(quietStarts.count, 1, "once per start")
+    }
+
     func testMissedWhenNotStartedByEndMinusFive() async throws {
         let (store, scheduler) = try make()
         let id = try XCTUnwrap(store.items.first?.id)

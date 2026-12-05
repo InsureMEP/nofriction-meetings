@@ -111,6 +111,7 @@ released, and write each result here. Spec: docs/AUTO_RECORDING.md §13.1–13.4
 | ☐ | Mac: sleep and wake during Always on (§13.4.4). | The conversation finishes at its last line; listening resumes after wake. | Owner |
 | ☐ | Mac: battery below 20% pauses Always on (§13.4.5). | "Paused: battery low"; resumes at 25% or on power. | Owner |
 | ☐ | Mac: a Today start with the window closed (§13.4.6). | The meeting records by itself. | Owner |
+| ☐ | iOS: a signed archive with `scripts/release-ios.sh` (export, no upload; it records the next build number) passes the signature and App Group checks for the widgets extension and the watch complication. An unsigned archive (2026-12-04) passed the embedding, id, extension-point, version and nested `--require-embedded` scan checks; signing and App Groups can only be checked on a signed archive. | Every `ok` line, then "Exported". | Eng |
 | ☐ | Before reinstalling the app for these, no recording is running (CLAUDE.md, §13.4.7). | | Eng |
 
 ## 6. TestFlight: internal → external

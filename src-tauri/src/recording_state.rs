@@ -39,6 +39,14 @@ impl Active {
             Active::Recording { .. } => true,
         }
     }
+
+    /// For work waiting on [`Self::records_now`]: None when nothing is
+    /// recorded, Some(true) for a recording (its wait counts toward a
+    /// give-up), Some(false) for an open Always on conversation (waited for
+    /// without giving up: in steady speech the next one opens at once).
+    pub fn waits(&self) -> Option<bool> {
+        self.records_now().then(|| self.is_recording())
+    }
 }
 
 static ACTIVE: Lazy<Mutex<Active>> = Lazy::new(|| Mutex::new(Active::None));
@@ -174,6 +182,17 @@ mod tests {
             "Always on listening, nobody speaking"
         );
         assert!(!Active::None.records_now());
+        // What waiting work counts toward its give-up: only a recording
+        assert_eq!(rec("m").waits(), Some(true));
+        assert_eq!(
+            Active::AlwaysOn {
+                conversation: Some("c1".into())
+            }
+            .waits(),
+            Some(false)
+        );
+        assert_eq!(Active::AlwaysOn { conversation: None }.waits(), None);
+        assert_eq!(Active::None.waits(), None);
     }
 
     #[test]

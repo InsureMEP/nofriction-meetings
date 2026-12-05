@@ -75,10 +75,13 @@ struct RootView: View {
                 YourDayAuto.shared.run(days: YourDayAuto.dueDays(today: day, lastPlanDay: day, quietStartedAt: nil),
                                        isPro: store.isPro, endpoint: aiSettings.endpoint(), context: context, isRecording: recordingNow)
             }
-            listener.onQuietHoursStarted = { [store, aiSettings, context] at in
+            let quietHoursStarted: (Date) -> Void = { [store, aiSettings, context] at in
                 YourDayAuto.shared.run(days: YourDayAuto.dueDays(today: TodayPlan.localDay(at), lastPlanDay: nil, quietStartedAt: at),
                                        isPro: store.isPro, endpoint: aiSettings.endpoint(), context: context, isRecording: recordingNow)
             }
+            // Seen by Always on when it stops for them, and by Today's checks when Always on is off
+            listener.onQuietHoursStarted = quietHoursStarted
+            scheduler.onQuietHoursStarted = quietHoursStarted
             // Today: the day's plan at launch, then the checks while in front
             today.planIfDue(.launch, inFront: scenePhase == .active)
             Task { await scheduler.sceneChanged(active: scenePhase == .active) }
