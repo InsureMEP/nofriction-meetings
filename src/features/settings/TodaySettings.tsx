@@ -20,6 +20,7 @@ import {
 import {
     ALWAYS_ON_NOTICE,
     DEFAULT_QUIET_HOURS,
+    DEFAULT_KEEP,
     KEEP_CHOICES,
     MAX_RECORDING_NOTICE,
     TODAY_NOTICE,
@@ -322,7 +323,9 @@ function AlwaysOnSection({ showToast }: { showToast: ShowToast }) {
                 <div className="settings-label">
                     <span className="label-main">Keep Always on for</span>
                     <span className="label-sub">
-                        Older Always on recordings are deleted, with everything made from them. Meetings keep your Storage settings.
+                        {view.keep === DEFAULT_KEEP
+                            ? "Always on recordings you never opened, marked, typed a note into or used in Your day are deleted after 90 days, with everything made from them. Meetings keep your Storage settings."
+                            : "Older Always on recordings are deleted, with everything made from them. Meetings keep your Storage settings."}
                         {view.not_removed > 0 && ` ${view.not_removed === 1 ? "1 recording" : `${view.not_removed} recordings`} couldn't be removed.`}
                     </span>
                 </div>

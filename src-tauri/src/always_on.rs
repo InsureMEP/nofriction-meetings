@@ -295,14 +295,17 @@ pub fn in_quiet_hours(
 
 pub const ENABLED_SETTING: &str = "always_on_enabled";
 pub const NOTICE_SETTING: &str = "always_on_notice_accepted";
-/// "forever" | "365" | "90" | "30" | "7" (Keep Always on for)
+/// "unused_90" | "forever" | "365" | "90" | "30" | "7" (Keep Always on for)
 pub const KEEP_SETTING: &str = "always_on_keep";
 /// "off" or "HH:MM-HH:MM"
 pub const QUIET_HOURS_SETTING: &str = "quiet_hours";
 pub const NOTICE_TEXT_SETTING: &str = "recording_notice_text";
 pub const DEFAULT_NOTICE_TEXT: &str = "This meeting is recorded and transcribed with noFriction.";
 pub const MAX_NOTICE_CHARS: usize = 280;
-pub const KEEP_VALUES: [&str; 5] = ["forever", "365", "90", "30", "7"];
+pub const KEEP_VALUES: [&str; 6] = ["unused_90", "forever", "365", "90", "30", "7"];
+/// Keep Always on for, when it was never chosen: 90 days for conversations
+/// never opened, marked, typed into or used in Your day (D10, amended 1b).
+pub const DEFAULT_KEEP: &str = "unused_90";
 /// Every conversation's notebook
 pub const NOTEBOOK: &str = "Always on";
 /// `meetings.started_by` of a conversation
@@ -407,7 +410,7 @@ pub fn check_quiet_hours(value: &str) -> Result<String, AlwaysOnError> {
     Ok(v.to_string())
 }
 
-/// Keep Always on for: `forever` | `365` | `90` | `30` | `7`.
+/// Keep Always on for: `unused_90` | `forever` | `365` | `90` | `30` | `7`.
 pub fn check_keep(value: &str) -> Result<&'static str, AlwaysOnError> {
     let v = value.trim();
     KEEP_VALUES
@@ -422,8 +425,15 @@ pub fn check_keep(value: &str) -> Result<&'static str, AlwaysOnError> {
 pub fn keep_days(value: &str) -> Option<i64> {
     match check_keep(value) {
         Ok("forever") | Err(_) => None,
+        Ok("unused_90") => Some(90),
         Ok(days) => days.parse().ok(),
     }
+}
+
+/// Whether `keep` keeps a conversation that was opened, marked, typed into
+/// or used in Your day (only the default, `unused_90`).
+pub fn keeps_used(value: &str) -> bool {
+    check_keep(value) == Ok("unused_90")
 }
 
 /// The recording notice: trimmed, 1 to 280 characters, no control
@@ -1501,16 +1511,25 @@ pub mod retention {
     /// The last sweep, for the status.
     pub static LAST: Lazy<Mutex<Sweep>> = Lazy::new(|| Mutex::new(Sweep::default()));
 
-    /// Always on recordings that started before `cutoff`, oldest first.
+    /// Always on recordings that started before `cutoff`, oldest first;
+    /// `skip_used`: not those opened, marked, typed into or used in Your day.
     pub async fn older_than(
         pool: &Pool<Sqlite>,
         cutoff: DateTime<Utc>,
+        skip_used: bool,
     ) -> Result<Vec<String>, sqlx::Error> {
-        let rows: Vec<(String, String)> =
-            sqlx::query_as("SELECT id, started_at FROM meetings WHERE started_by = ?")
-                .bind(STARTED_BY)
-                .fetch_all(pool)
-                .await?;
+        let sql = if skip_used {
+            "SELECT id, started_at FROM meetings WHERE started_by = ? \
+             AND opened_at IS NULL \
+             AND NOT EXISTS (SELECT 1 FROM meeting_markers k WHERE k.meeting_id = meetings.id) \
+             AND NOT EXISTS (SELECT 1 FROM day_note_sources s WHERE s.meeting_id = meetings.id)"
+        } else {
+            "SELECT id, started_at FROM meetings WHERE started_by = ?"
+        };
+        let rows: Vec<(String, String)> = sqlx::query_as(sql)
+            .bind(STARTED_BY)
+            .fetch_all(pool)
+            .await?;
         let mut old: Vec<(DateTime<Utc>, String)> = rows
             .into_iter()
             .filter_map(|(id, at)| {
@@ -1530,7 +1549,9 @@ pub mod retention {
     ) -> Result<usize, sqlx::Error> {
         match keep_days(keep) {
             None => Ok(0),
-            Some(days) => Ok(older_than(pool, now - Duration::days(days)).await?.len()),
+            Some(days) => Ok(older_than(pool, now - Duration::days(days), keeps_used(keep))
+                .await?
+                .len()),
         }
     }
 
@@ -1565,7 +1586,7 @@ pub mod retention {
             return Ok(Sweep::default());
         };
         let mut out = Sweep::default();
-        for id in older_than(pool, now - Duration::days(days)).await? {
+        for id in older_than(pool, now - Duration::days(days), keeps_used(keep)).await? {
             if open == Some(id.as_str()) {
                 continue;
             }
@@ -1598,7 +1619,7 @@ pub mod retention {
             .await
             .ok()
             .flatten()
-            .unwrap_or_else(|| "forever".into());
+            .unwrap_or_else(|| DEFAULT_KEEP.into());
         let active = crate::recording_state::active_for(&state);
         let busy = busy(&active, crate::commands::start_in_progress());
         let open = match &active {
@@ -1854,6 +1875,13 @@ mod tests {
         }
         assert_eq!(keep_days("forever"), None);
         assert_eq!(keep_days("30"), Some(30));
+        assert_eq!(check_keep("unused_90"), Ok("unused_90"));
+        assert_eq!(keep_days("unused_90"), Some(90));
+        assert_eq!(KEEP_VALUES[0], DEFAULT_KEEP);
+        assert!(keeps_used("unused_90"));
+        for other in ["forever", "365", "90", "30", "7", "14"] {
+            assert!(!keeps_used(other), "{}", other);
+        }
         assert_eq!(keep_days("14"), None, "an unknown value deletes nothing");
 
         assert_eq!(
@@ -2543,6 +2571,56 @@ mod tests {
         .unwrap();
         assert_eq!(gone, Some(1), "the other device deletes it too");
         for kept in ["a-new", "owner-old", "today-old"] {
+            assert!(db.get_meeting(kept).await.unwrap().is_some(), "{}", kept);
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn the_default_keeps_what_was_opened_marked_or_used_in_your_day() {
+        let (dir, db) = db().await;
+        let now = Utc::now();
+        for id in ["untouched", "opened", "marked", "in-your-day"] {
+            recording(&db, id, Some(STARTED_BY), 100).await;
+        }
+        let pool = db.pool();
+        sqlx::query("UPDATE meetings SET opened_at = ? WHERE id = 'opened'")
+            .bind(now.to_rfc3339())
+            .execute(pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO meeting_markers (id, meeting_id, ts, kind, note, created_at) \
+             VALUES ('k1', 'marked', ?, 'important', NULL, ?)",
+        )
+        .bind(now.to_rfc3339())
+        .bind(now.to_rfc3339())
+        .execute(pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO day_notes (id, day, markdown, model_used, created_at, removed_note) \
+             VALUES ('d1', '2026-08-26', '', NULL, ?, NULL)",
+        )
+        .bind(now.to_rfc3339())
+        .execute(pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO day_note_sources (day_note_id, meeting_id) VALUES ('d1', 'in-your-day')")
+            .execute(pool)
+            .await
+            .unwrap();
+        assert_eq!(retention::count(pool, DEFAULT_KEEP, now).await.unwrap(), 1);
+        assert_eq!(retention::count(pool, "30", now).await.unwrap(), 4);
+        let out = retention::sweep(pool, DEFAULT_KEEP, now, false, None, |id| {
+            let db = &db;
+            async move { crate::commands::delete_recording(db, &id).await }
+        })
+        .await
+        .unwrap();
+        assert_eq!(out.deleted, 1);
+        assert!(db.get_meeting("untouched").await.unwrap().is_none());
+        for kept in ["opened", "marked", "in-your-day"] {
             assert!(db.get_meeting(kept).await.unwrap().is_some(), "{}", kept);
         }
         let _ = std::fs::remove_dir_all(dir);

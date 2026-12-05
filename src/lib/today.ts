@@ -72,6 +72,8 @@ export const alwaysOnApi = {
     /** How many Always on recordings `value` would delete now */
     keepPreview: (value: string) => invoke<number>("always_on_keep_preview", { value }),
     setKeep: (value: string) => invoke<KeepResult>("always_on_keep_set", { value }),
+    /** A recording was opened: the default Keep Always on for keeps it (local only) */
+    opened: (meetingId: string) => invoke<void>("recording_opened", { meetingId }),
 };
 
 export const recordingNoticeApi = {

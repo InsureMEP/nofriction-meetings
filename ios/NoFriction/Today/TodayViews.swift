@@ -393,7 +393,7 @@ struct TodaySettingsSection: View {
     @State private var showAlwaysOnNotice = false
     @State private var error: String?
     @AppStorage(AlwaysOnController.Keys.quietHours) private var quietHours = QuietHours.off
-    @AppStorage(AlwaysOnController.Keys.keep) private var keep = "forever"
+    @AppStorage(AlwaysOnController.Keys.keep) private var keep = AlwaysOnController.defaultKeep
     @AppStorage(RecordingNoticeText.key) private var noticeText = RecordingNoticeText.defaultText
     @State private var pendingKeep: String?
     @State private var keepCount = 0
@@ -428,6 +428,7 @@ struct TodaySettingsSection: View {
                 DatePicker("Until", selection: quietBinding(start: false), displayedComponents: .hourAndMinute)
             }
             Picker("Keep Always on for", selection: Binding(get: { keep }, set: { choose(keep: $0) })) {
+                Text("90 days if unused").tag("unused_90")
                 Text("Forever").tag("forever")
                 Text("1 year").tag("365")
                 Text("90 days").tag("90")
@@ -437,7 +438,7 @@ struct TodaySettingsSection: View {
         } header: {
             Text("Always on")
         } footer: {
-            Text("Always on keeps the microphone on and writes down every conversation as it happens, on this \(DeviceName.current). Its audio is kept 7 days, then only the transcript. iOS can't turn the microphone back on by itself, so after a call, low battery or quiet hours it stops and a notification asks for one tap.")
+            Text("Always on keeps the microphone on and writes down every conversation as it happens, on this \(DeviceName.current). Its audio is kept 7 days, then only the transcript. iOS can't turn the microphone back on by itself, so after a call, low battery or quiet hours it stops and a notification asks for one tap. With 90 days if unused, conversations you never opened, marked, typed a note into or used in Your day are deleted after 90 days.")
         }
         Section {
             TextField("Recording notice", text: $noticeDraft, axis: .vertical)
@@ -515,7 +516,8 @@ struct TodaySettingsSection: View {
 
     private func choose(keep value: String) {
         let all = (try? context.fetch(FetchDescriptor<Meeting>(predicate: #Predicate { $0.startedBy == "always_on" }))) ?? []
-        let count = SpacePrune.alwaysOnKeepDue(meetings: all, now: .now, keep: value).count
+        let count = SpacePrune.alwaysOnKeepDue(meetings: all, now: .now, keep: value,
+                                               usedInYourDay: SpacePrune.usedInYourDay(context: context)).count
         if count == 0 {
             keep = value
         } else {

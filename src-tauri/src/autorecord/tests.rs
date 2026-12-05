@@ -1829,6 +1829,7 @@ async fn schema_and_round_trip() {
         .await
         .unwrap();
     assert!(cols.contains(&"started_by".to_string()) && cols.contains(&"plan_item_id".to_string()));
+    assert!(cols.contains(&"opened_at".to_string()));
     for table in [
         "autorecord_plan_items",
         "autorecord_rules",

@@ -317,7 +317,11 @@ export function quietHoursText(value: string | null | undefined): string {
 
 // ── Keep Always on for ──────────────────────────────────────────────────
 
+/** The default: never chosen (D10, amended 2026-12-04). */
+export const DEFAULT_KEEP = "unused_90";
+
 export const KEEP_CHOICES: readonly { value: string; label: string }[] = [
+    { value: "unused_90", label: "90 days if unused" },
     { value: "forever", label: "Forever" },
     { value: "365", label: "1 year" },
     { value: "90", label: "90 days" },
@@ -326,12 +330,15 @@ export const KEEP_CHOICES: readonly { value: string; label: string }[] = [
 ];
 
 export function keepLabel(value: string): string {
-    return KEEP_CHOICES.find((k) => k.value === value)?.label ?? "Forever";
+    return KEEP_CHOICES.find((k) => k.value === value)?.label ?? "90 days if unused";
 }
 
 /** The confirmation before a shorter Keep Always on for deletes (§5.5). */
 export function keepConfirm(value: string, count: number): string {
-    const older = `older than ${keepLabel(value).toLowerCase()}`;
+    const older =
+        value === DEFAULT_KEEP
+            ? "older than 90 days that you never opened, marked, typed a note into or used in Your day"
+            : `older than ${keepLabel(value).toLowerCase()}`;
     const what = count === 1 ? "1 Always on recording" : `${count} Always on recordings`;
     if (count === 0) return `Always on recordings ${older} will be deleted from now on. Nothing is that old yet.`;
     return `Delete ${what} ${older}? This can't be undone. If you sync with your iPhone, it deletes them too.`;

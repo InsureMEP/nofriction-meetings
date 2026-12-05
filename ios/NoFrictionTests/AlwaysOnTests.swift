@@ -449,6 +449,32 @@ final class AlwaysOnPurgeTests: XCTestCase {
         XCTAssertTrue(SpacePrune.alwaysOnKeepDue(meetings: [old], now: now, keep: "12").isEmpty, "an unknown value deletes nothing")
     }
 
+    func testTheDefaultKeepsWhatWasOpenedMarkedOrUsedInYourDay() throws {
+        let now = Date()
+        func make(_ title: String) -> Meeting {
+            let m = Meeting(title: title, startedAt: now.addingTimeInterval(-100 * 86_400 - 600))
+            m.endedAt = now.addingTimeInterval(-100 * 86_400)
+            m.startedBy = Meeting.StartedBy.alwaysOn
+            context.insert(m)
+            return m
+        }
+        let untouched = make("untouched"), opened = make("opened"), marked = make("marked"), inYourDay = make("in Your day")
+        opened.openedAt = now.addingTimeInterval(-99 * 86_400)
+        let k = MomentMarker(at: marked.startedAt.addingTimeInterval(7), kind: .note, note: "typed")
+        context.insert(k)
+        k.meeting = marked
+        try DayNoteStore.save(day: "2026-08-26", markdown: "## Decided\n- ship it", modelUsed: "m", sources: [inYourDay.id], context: context)
+        try context.save()
+        let all = [untouched, opened, marked, inYourDay]
+        let used = SpacePrune.usedInYourDay(context: context)
+        XCTAssertEqual(AlwaysOnController.keepValues.first, AlwaysOnController.defaultKeep)
+        XCTAssertEqual(SpacePrune.alwaysOnKeepDue(meetings: all, now: now, keep: "unused_90", usedInYourDay: used).map(\.title), ["untouched"])
+        XCTAssertEqual(SpacePrune.alwaysOnKeepDue(meetings: all, now: now, keep: "30", usedInYourDay: used).count, 4,
+                       "an explicit choice deletes every old conversation")
+        XCTAssertTrue(SpacePrune.alwaysOnKeepDue(meetings: [untouched], now: now.addingTimeInterval(-11 * 86_400), keep: "unused_90").isEmpty,
+                      "not yet 90 days old")
+    }
+
     func testDayNotePurgeRemovesItWholeAndKeepsTheMarker() throws {
         let a = Meeting(title: "A"), b = Meeting(title: "B"), c = Meeting(title: "C")
         for m in [a, b, c] { context.insert(m) }

@@ -150,12 +150,24 @@ enum SpacePrune {
     }
 
     /// Keep Always on for (§5.5): Always on conversations that ended longer
-    /// ago than the setting allows. "forever" (the default), or a value this
-    /// build doesn't know, deletes nothing.
-    static func alwaysOnKeepDue(meetings: [Meeting], now: Date, keep: String) -> [Meeting] {
-        guard keep != "forever", AlwaysOnController.keepValues.contains(keep), let days = Int(keep), days > 0 else { return [] }
+    /// ago than the setting allows. "unused_90" (the default): 90 days, and
+    /// only those never opened, marked, typed into or used in Your day
+    /// (`usedInYourDay`: meeting ids). "forever", or a value this build
+    /// doesn't know, deletes nothing.
+    static func alwaysOnKeepDue(meetings: [Meeting], now: Date, keep: String, usedInYourDay: Set<String> = []) -> [Meeting] {
+        guard AlwaysOnController.keepValues.contains(keep) else { return [] }
+        let unused = keep == AlwaysOnController.defaultKeep
+        guard let days = unused ? 90 : Int(keep), days > 0 else { return [] }
         let cutoff = now.addingTimeInterval(-Double(days) * 86_400)
-        return meetings.filter { m in m.isAlwaysOn && (m.endedAt.map { $0 < cutoff } ?? false) }
+        return meetings.filter { m in
+            m.isAlwaysOn && (m.endedAt.map { $0 < cutoff } ?? false)
+                && (!unused || (m.openedAt == nil && m.markers.isEmpty && !usedInYourDay.contains(m.id.uuidString)))
+        }
+    }
+
+    /// Every recording a Your day was made from (`DayNote.sourceMeetingIDs`)
+    static func usedInYourDay(context: ModelContext) -> Set<String> {
+        Set(((try? context.fetch(FetchDescriptor<DayNote>())) ?? []).flatMap(\.sourceMeetingIDs))
     }
 
     /// Delete them (Delete recording, the full purge). Never while recording
@@ -163,11 +175,11 @@ enum SpacePrune {
     @discardableResult
     static func applyAlwaysOnKeep(context: ModelContext, session: RecordingSession?, alwaysOn: AlwaysOnController?,
                                   redactions: RedactionCenter?, screenCapture: ScreenCaptureCenter?,
-                                  keep: String = UserDefaults.standard.string(forKey: AlwaysOnController.Keys.keep) ?? "forever",
+                                  keep: String = UserDefaults.standard.string(forKey: AlwaysOnController.Keys.keep) ?? AlwaysOnController.defaultKeep,
                                   now: Date = .now) -> Int {
         guard session?.isActive != true, alwaysOn?.conversationID == nil else { return 0 }
         let all = (try? context.fetch(FetchDescriptor<Meeting>(predicate: #Predicate { $0.startedBy == "always_on" }))) ?? []
-        let due = alwaysOnKeepDue(meetings: all, now: now, keep: keep)
+        let due = alwaysOnKeepDue(meetings: all, now: now, keep: keep, usedInYourDay: usedInYourDay(context: context))
         for meeting in due {
             RecordingDeletion.delete(meeting, context: context, redactions: redactions, screenCapture: screenCapture)
         }

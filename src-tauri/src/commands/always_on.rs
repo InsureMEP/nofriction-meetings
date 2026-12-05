@@ -64,7 +64,7 @@ async fn view(app: &AppHandle) -> Result<AlwaysOnView, AlwaysOnError> {
             .unwrap_or_else(|| "off".into()),
         keep: setting(&state, ao::KEEP_SETTING)
             .await
-            .unwrap_or_else(|| "forever".into()),
+            .unwrap_or_else(|| ao::DEFAULT_KEEP.into()),
         not_removed: retention::LAST.lock().failed,
     })
 }
@@ -179,6 +179,22 @@ pub async fn always_on_keep_set(app: AppHandle, value: String) -> Result<KeepRes
     })
 }
 
+/// The Recordings list opened an Always on conversation: it is kept by the
+/// default Keep Always on for (`unused_90`). Local only: not synced.
+#[tauri::command(rename_all = "camelCase")]
+pub async fn recording_opened(app: AppHandle, meeting_id: String) -> Result<(), String> {
+    let state = app_state(&app).map_err(|e| e.to_string())?;
+    sqlx::query(
+        "UPDATE meetings SET opened_at = ? WHERE id = ? AND started_by = ? AND opened_at IS NULL",
+    )
+    .bind(chrono::Utc::now().to_rfc3339())
+    .bind(&meeting_id)
+    .bind(ao::STARTED_BY)
+    .execute(state.database.pool())
+    .await
+    .map_err(|e| AlwaysOnError::Db(e.to_string()).to_string())?;
+    Ok(())
+}
 // ─── The recording notice (E7) ───────────────────────────────────────────────
 
 async fn notice_text(state: &AppState) -> String {

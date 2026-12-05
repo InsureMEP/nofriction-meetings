@@ -96,6 +96,9 @@ final class Meeting {
     // stores migrate without a schema version.
     /// Who started it: nil = the owner; `today`, `always_on` (`StartedBy`)
     var startedBy: String?
+    /// First opened on this device (local, not synced): "90 days if unused"
+    /// keeps an opened Always on conversation
+    var openedAt: Date?
     /// The Today plan item it recorded (`PlanItem.id`)
     var planItemID: String?
     /// An Always on conversation still in 5-minute parts: JSON `[{"file":

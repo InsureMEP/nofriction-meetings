@@ -1033,6 +1033,7 @@ pub fn run() {
             commands::always_on::quiet_hours_set,
             commands::always_on::always_on_keep_set,
             commands::always_on::always_on_keep_preview,
+            commands::always_on::recording_opened,
             commands::always_on::recording_notice_get,
             commands::always_on::recording_notice_set,
             commands::always_on::recording_notice_copy,

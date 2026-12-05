@@ -10,6 +10,7 @@ import {
     clockLabel,
     errorCode,
     hoursMinutes,
+    KEEP_CHOICES,
     keepConfirm,
     keepLabel,
     localDay,
@@ -194,13 +195,25 @@ test("quiet hours", () => {
 
 test("Keep Always on for: labels and the confirmation with its count", () => {
     assert.equal(keepLabel("365"), "1 year");
-    assert.equal(keepLabel("nonsense"), "Forever");
+    assert.equal(keepLabel("forever"), "Forever");
+    assert.equal(keepLabel("unused_90"), "90 days if unused");
+    assert.equal(keepLabel("nonsense"), "90 days if unused");
+    assert.deepEqual(KEEP_CHOICES[0], { value: "unused_90", label: "90 days if unused" });
     assert.equal(
         keepConfirm("30", 12),
         "Delete 12 Always on recordings older than 30 days? This can't be undone. If you sync with your iPhone, it deletes them too.",
     );
     assert.match(keepConfirm("7", 1), /^Delete 1 Always on recording older than 7 days\?/);
     assert.match(keepConfirm("90", 0), /Nothing is that old yet/);
+    assert.equal(
+        keepConfirm("unused_90", 3),
+        "Delete 3 Always on recordings older than 90 days that you never opened, marked, typed a note into or used in Your day? This can't be undone. If you sync with your iPhone, it deletes them too.",
+    );
+    assert.match(keepConfirm("unused_90", 1), /^Delete 1 Always on recording older than 90 days that you never opened/);
+    assert.equal(
+        keepConfirm("unused_90", 0),
+        "Always on recordings older than 90 days that you never opened, marked, typed a note into or used in Your day will be deleted from now on. Nothing is that old yet.",
+    );
 });
 
 test("Recordings: the Always on day group and the Today line (§6.8)", () => {

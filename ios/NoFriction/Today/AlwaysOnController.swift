@@ -100,7 +100,10 @@ final class AlwaysOnController {
     /// Every conversation's notebook (the Mac's `always_on::NOTEBOOK`)
     nonisolated static let notebook = "Always on"
     nonisolated static let partsFolder = "always-on"
-    static let keepValues = ["forever", "365", "90", "30", "7"]
+    static let keepValues = ["unused_90", "forever", "365", "90", "30", "7"]
+    /// Keep Always on for, never chosen: 90 days for conversations never
+    /// opened, marked, typed into or used in Your day (D10, amended 1b)
+    static let defaultKeep = "unused_90"
     /// Below this battery level, not charging: stop (§7.5)
     static let batteryStopBelow: Float = 0.20
     /// Below this free space: stop

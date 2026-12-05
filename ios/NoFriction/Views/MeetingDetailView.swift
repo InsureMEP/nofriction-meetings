@@ -111,6 +111,13 @@ struct MeetingDetailView: View {
                 withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(target, anchor: .center) }
                 jumpTarget = nil
             }
+            .onAppear {
+                // "90 days if unused" keeps an Always on conversation once it was opened (local only)
+                if meeting.isAlwaysOn && meeting.openedAt == nil {
+                    meeting.openedAt = .now
+                    try? context.save()
+                }
+            }
             .task {
                 // Opened from a citation or a search result: let the transcript lay out, then scroll to the moment
                 if let line = jumpToLine, let segment = transcriptRows.first(where: { $0.persistentModelID == line }) {

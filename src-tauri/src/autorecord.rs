@@ -1014,7 +1014,11 @@ pub async fn ensure_schema(conn: &mut sqlx::SqliteConnection) -> Result<(), sqlx
     crate::database::ensure_columns(
         conn,
         "meetings",
-        &[("started_by", "TEXT"), ("plan_item_id", "TEXT")],
+        &[
+            ("started_by", "TEXT"),
+            ("plan_item_id", "TEXT"),
+            ("opened_at", "TEXT"),
+        ],
     )
     .await?;
     Ok(())

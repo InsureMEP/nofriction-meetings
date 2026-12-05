@@ -1267,6 +1267,8 @@ function handle(cmd: string, args: Args): unknown {
         }
         case "recording_notice_copy":
             return null;
+        case "recording_opened":
+            return null;
         case "login_item_status":
             return loginItem;
         case "login_item_set":
