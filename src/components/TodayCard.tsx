@@ -1,6 +1,7 @@
 // Today, on the idle Record screen: the day's meetings from the calendar,
-// each with its Record switch, and (opened) Screens, Type, Notebook and the
-// rules. Opening the screen reads the calendar again (today_refresh). The
+// each with its Record switch, and (opened) Screens, Type, Notebook and one
+// Always record… menu for the rules. While Today is off and the calendar is
+// allowed, one line offers it (Plan today / Not now). Opening the screen reads the calendar again (today_refresh). The
 // meetings that are switched on record by themselves (src-tauri/src/
 // autorecord.rs). docs/AUTO_RECORDING.md §5.2, §18.11.
 //
@@ -9,13 +10,16 @@
 // a row that is a button can't hold controls).
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { CalendarIcon } from "./icons";
+import { CalendarIcon, ChevronDownIcon } from "./icons";
 import { RECORDING_KINDS, parseKind } from "../lib/recordingKind";
 import { openRecording, openSettings } from "../lib/navigation";
-import { TODAY_CHANGED_EVENT, onEvent, todayApi, type ItemPatch } from "../lib/today";
+import { TODAY_CHANGED_EVENT, loginItemApi, onEvent, todayApi, type ItemPatch } from "../lib/today";
+import { getCalendarAccessStatus } from "../lib/tauri";
 import {
     RECORD_ON_CHOICES,
     SCREENS_CHOICES,
+    TODAY_NOTICE,
+    errorText,
     recordsOnLabel,
     SCREENS_OFF,
     WINDOW_NOT_FOUND,
@@ -27,7 +31,9 @@ import {
     todayErrorLine,
     todaySummary,
     whyLabel,
+    type LoginStatus,
     type PlanItem,
+    type Rule,
     type RuleInput,
     type Screens,
     type TodayView,
@@ -72,6 +78,7 @@ export function NoticeDialog({
     onNotNow,
     busy = false,
     error,
+    loginOption = false,
 }: {
     title: string;
     text: string;
@@ -79,7 +86,31 @@ export function NoticeDialog({
     onNotNow: () => void;
     busy?: boolean;
     error?: string | null;
+    /** Offer "Also open noFriction when I log in", unchecked (D4), unless it already opens at login */
+    loginOption?: boolean;
 }) {
+    const [loginStatus, setLoginStatus] = useState<LoginStatus | null>(null);
+    const [login, setLogin] = useState(false);
+    const [loginError, setLoginError] = useState<string | null>(null);
+    useEffect(() => {
+        if (!loginOption) return;
+        loginItemApi
+            .status()
+            .then(setLoginStatus)
+            .catch(() => setLoginStatus(null));
+    }, [loginOption]);
+    const showLogin = loginOption && loginStatus !== null && loginStatus !== "enabled";
+    // Open at login never holds the feature back: a failure is a line here
+    const cont = async () => {
+        if (showLogin && login) {
+            try {
+                setLoginStatus(await loginItemApi.set(true));
+            } catch (e) {
+                setLoginError(`noFriction couldn't be set to open at login: ${errorText(e)}`);
+            }
+        }
+        onContinue();
+    };
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => e.key === "Escape" && onNotNow();
         window.addEventListener("keydown", onKey);
@@ -90,6 +121,17 @@ export function NoticeDialog({
             <div className="tday-notice" role="dialog" aria-modal="true" aria-labelledby="tday-notice-title">
                 <h2 id="tday-notice-title">{title}</h2>
                 <p>{text}</p>
+                {showLogin && (
+                    <label className="tday-notice__login">
+                        <input type="checkbox" checked={login} onChange={(e) => setLogin(e.target.checked)} disabled={busy} />
+                        Also open noFriction when I log in
+                    </label>
+                )}
+                {loginError && (
+                    <p className="tday-notice__error" role="alert">
+                        {loginError}
+                    </p>
+                )}
                 {error && (
                     <p className="tday-notice__error" role="alert">
                         {error}
@@ -99,7 +141,7 @@ export function NoticeDialog({
                     <button type="button" className="tday-btn" onClick={onNotNow} disabled={busy}>
                         Not now
                     </button>
-                    <button type="button" className="tday-btn is-primary" onClick={onContinue} disabled={busy} autoFocus>
+                    <button type="button" className="tday-btn is-primary" onClick={() => void cont()} disabled={busy} autoFocus>
                         {busy ? "Starting…" : "Continue"}
                     </button>
                 </div>
@@ -109,7 +151,22 @@ export function NoticeDialog({
 }
 
 // ── The card ────────────────────────────────────────────────────────────
-
+/** Not now on the offer line, kept on this Mac (the SetupWizard precedent). */
+export const TODAY_OFFER_DISMISSED = "nf.todayOfferDismissed";
+export function readFlag(key: string): boolean {
+    try {
+        return localStorage.getItem(key) === "true";
+    } catch {
+        return false;
+    }
+}
+export function writeFlag(key: string) {
+    try {
+        localStorage.setItem(key, "true");
+    } catch {
+        // Private storage off: the offer comes back next time
+    }
+}
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** What an item looks like once `p` is saved (shown before the answer comes). */
@@ -180,7 +237,32 @@ export function TodayCard({ screensAllowed = null }: TodayCardProps) {
     const { view, setView, loadError, loading, refresh, reload } = useToday();
     const [open, setOpen] = useState<string | null>(null);
     const [itemError, setItemError] = useState<string | null>(null);
-
+    // Today is off: offered once the calendar is allowed, until Not now
+    const enabled = view?.enabled;
+    const [calendarAllowed, setCalendarAllowed] = useState(false);
+    const [offerDismissed, setOfferDismissed] = useState(() => readFlag(TODAY_OFFER_DISMISSED));
+    const [offerNotice, setOfferNotice] = useState(false);
+    const [offerBusy, setOfferBusy] = useState(false);
+    const [offerError, setOfferError] = useState<string | null>(null);
+    useEffect(() => {
+        if (enabled !== false) return;
+        getCalendarAccessStatus()
+            .then((a) => setCalendarAllowed(a === "authorized"))
+            .catch(() => setCalendarAllowed(false));
+    }, [enabled]);
+    const acceptOffer = async () => {
+        setOfferBusy(true);
+        setOfferError(null);
+        try {
+            setView(await todayApi.setEnabled(true, true));
+            setOfferNotice(false);
+            refresh();
+        } catch (e) {
+            setOfferError(`Couldn't turn on Today: ${errText(e).replace(/^[A-Z_]+:\s*/, "")}`);
+        } finally {
+            setOfferBusy(false);
+        }
+    };
     if (!view && loading) {
         return (
             <section className="tday" aria-label="Today" aria-busy="true">
@@ -197,8 +279,45 @@ export function TodayCard({ screensAllowed = null }: TodayCardProps) {
             </section>
         );
     }
-    // Plan today from my calendar is off: nothing to show
-    if (!view.enabled) return null;
+    // Plan today from my calendar is off: one line offering it, or nothing
+    if (!view.enabled) {
+        if (!calendarAllowed || offerDismissed) return null;
+        return (
+            <section className="tday is-offer" aria-label="Today">
+                <CalendarIcon size={14} strokeWidth={1.75} />
+                <p className="tday__line">
+                    Record your meetings by themselves?{" "}
+                    <button type="button" className="tday-link" onClick={() => setOfferNotice(true)}>
+                        Plan today
+                    </button>
+                </p>
+                <button
+                    type="button"
+                    className="tday-btn is-quiet is-small"
+                    onClick={() => {
+                        writeFlag(TODAY_OFFER_DISMISSED);
+                        setOfferDismissed(true);
+                    }}
+                >
+                    Not now
+                </button>
+                {offerNotice && (
+                    <NoticeDialog
+                        title="Plan today from my calendar"
+                        text={TODAY_NOTICE}
+                        busy={offerBusy}
+                        error={offerError}
+                        loginOption
+                        onContinue={() => void acceptOffer()}
+                        onNotNow={() => {
+                            setOfferNotice(false);
+                            setOfferError(null);
+                        }}
+                    />
+                )}
+            </section>
+        );
+    }
 
     const items = sortItems(view.items);
     const error = todayErrorLine(view.error ?? loadError);
@@ -237,11 +356,22 @@ export function TodayCard({ screensAllowed = null }: TodayCardProps) {
                             onRule={async (rule) => {
                                 setItemError(null);
                                 try {
-                                    await todayApi.addRule(rule);
+                                    const saved = await todayApi.addRule(rule);
+                                    reload();
+                                    return saved;
+                                } catch (e) {
+                                    setItemError(`Couldn't save the rule: ${errText(e).replace(/^[A-Z_]+:\s*/, "")}`);
+                                    return null;
+                                }
+                            }}
+                            onUndoRule={async (rule) => {
+                                setItemError(null);
+                                try {
+                                    await todayApi.deleteRule(rule.id);
                                     reload();
                                     return true;
                                 } catch (e) {
-                                    setItemError(`Couldn't save the rule: ${errText(e).replace(/^[A-Z_]+:\s*/, "")}`);
+                                    setItemError(`Couldn't undo the rule: ${errText(e).replace(/^[A-Z_]+:\s*/, "")}`);
                                     return false;
                                 }
                             }}
@@ -306,7 +436,9 @@ interface TodayRowProps {
     open: boolean;
     onToggleOpen: () => void;
     onPatch: (p: Parameters<typeof todayApi.setItem>[1]) => void;
-    onRule: (rule: RuleInput) => Promise<boolean>;
+    /** The saved rule, or null when it couldn't be saved */
+    onRule: (rule: RuleInput) => Promise<Rule | null>;
+    onUndoRule: (rule: Rule) => Promise<boolean>;
     screensAllowed: boolean | null;
     /** Today syncs with an iPhone: Record on is shown */
     paired: boolean;
@@ -314,18 +446,26 @@ interface TodayRowProps {
     windowNotFound: boolean;
 }
 
-function TodayRow({ item, items, people, open, onToggleOpen, onPatch, onRule, screensAllowed, paired, windowNotFound }: TodayRowProps) {
+function TodayRow({ item, items, people, open, onToggleOpen, onPatch, onRule, onUndoRule, screensAllowed, paired, windowNotFound }: TodayRowProps) {
     const planned = item.state === "planned";
+    const rowRef = useRef<HTMLLIElement>(null);
+    // Opening an item brings all of it into view
+    useEffect(() => {
+        if (open) rowRef.current?.scrollIntoView?.({ block: "nearest" });
+    }, [open]);
     const state = stateLabel(item, items);
     const why = planned ? whyLabel(item.why) : "";
     const sub = [why, recordsOnLabel(item), state, windowNotFound ? WINDOW_NOT_FOUND : ""].filter(Boolean).join(" · ");
     const panelId = `tday-item-${item.id}`;
     return (
-        <li className={`tday__item is-${item.state}${open ? " is-open" : ""}`}>
+        <li ref={rowRef} className={`tday__item is-${item.state}${open ? " is-open" : ""}`}>
             <div className="tday__row">
                 <span className="tday__time">{timeLabel(item.start_at)}</span>
                 <button type="button" className="tday__title" aria-expanded={open} aria-controls={panelId} onClick={onToggleOpen}>
-                    <span className="tday__title-text">{item.title}</span>
+                    <span className="tday__title-line">
+                        <span className="tday__title-text">{item.title}</span>
+                        <ChevronDownIcon size={12} className="tday__chev" />
+                    </span>
                     {sub && <span className={`tday__sub${item.state === "missed" ? " is-missed" : ""}`}>{sub}</span>}
                 </button>
                 {item.state === "recorded" && item.meeting_id ? (
@@ -343,7 +483,7 @@ function TodayRow({ item, items, people, open, onToggleOpen, onPatch, onRule, sc
             </div>
             {open && (
                 <div className="tday__panel" id={panelId}>
-                    <ItemPanel item={item} people={people} onPatch={onPatch} onRule={onRule} screensAllowed={screensAllowed} paired={paired} />
+                    <ItemPanel item={item} people={people} onPatch={onPatch} onRule={onRule} onUndoRule={onUndoRule} screensAllowed={screensAllowed} paired={paired} />
                 </div>
             )}
         </li>
@@ -364,6 +504,7 @@ function ItemPanel({
     people,
     onPatch,
     onRule,
+    onUndoRule,
     screensAllowed,
     paired,
 }: {
@@ -371,6 +512,7 @@ function ItemPanel({
     people: { email: string; name: string | null }[];
     onPatch: TodayRowProps["onPatch"];
     onRule: TodayRowProps["onRule"];
+    onUndoRule: TodayRowProps["onUndoRule"];
     screensAllowed: boolean | null;
     paired: boolean;
 }) {
@@ -378,14 +520,43 @@ function ItemPanel({
     // While it records only the type and notebook still change
     const labelsEditable = planned || item.state === "recording";
     const [notebook, setNotebook] = useState(item.notebook ?? "");
-    const [ruleSaved, setRuleSaved] = useState<string | null>(null);
+    const [ruleSaved, setRuleSaved] = useState<{ said: string; rule: Rule; undo: boolean } | null>(null);
+    const [menu, setMenu] = useState(false);
+    const menuRef = useRef<HTMLDivElement>(null);
     useEffect(() => setNotebook(item.notebook ?? ""), [item.notebook]);
-
+    // Undo for 5 seconds after a rule is saved
+    useEffect(() => {
+        if (!ruleSaved?.undo) return;
+        const t = window.setTimeout(() => setRuleSaved((r) => (r ? { ...r, undo: false } : r)), 5000);
+        return () => window.clearTimeout(t);
+    }, [ruleSaved]);
+    // Escape and a click outside close the menu
+    useEffect(() => {
+        if (!menu) return;
+        const onDown = (e: MouseEvent) => {
+            if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenu(false);
+        };
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key === "Escape") setMenu(false);
+        };
+        document.addEventListener("mousedown", onDown);
+        document.addEventListener("keydown", onKey);
+        return () => {
+            document.removeEventListener("mousedown", onDown);
+            document.removeEventListener("keydown", onKey);
+        };
+    }, [menu]);
     const series = seriesValue(item);
     const rule = async (r: RuleInput, said: string) => {
-        if (await onRule(r)) setRuleSaved(said);
+        setMenu(false);
+        const saved = await onRule(r);
+        if (saved) setRuleSaved({ said, rule: saved, undo: true });
+    };
+    const undo = async () => {
+        if (ruleSaved && (await onUndoRule(ruleSaved.rule))) setRuleSaved(null);
     };
     const named = people.filter((p) => p.email).slice(0, 3);
+    const always = !!series || named.length > 0 || !!item.meeting_url;
 
     return (
         <>
@@ -459,36 +630,54 @@ function ItemPanel({
                     onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
                 />
             </Field>
-            <div className="tday__rules" aria-label="Rules">
-                {series && (
-                    <>
-                        <button type="button" className="tday-link" onClick={() => void rule({ kind: "series", value: series, action: "always" }, "Always recorded from now on")}>
-                            Always record this series
-                        </button>
-                        <button type="button" className="tday-link" onClick={() => void rule({ kind: "series", value: series, action: "never" }, "Never recorded from now on")}>
-                            Never record this series
-                        </button>
-                    </>
-                )}
-                {named.map((p) => (
-                    <button
-                        key={p.email}
-                        type="button"
-                        className="tday-link"
-                        onClick={() => void rule({ kind: "person", value: p.email, action: "always", label: p.name ?? undefined }, `Meetings with ${p.name ?? p.email} record from now on`)}
-                    >
-                        Always record meetings with {p.name ?? p.email}
+            {always && (
+                <div className="tday__rules" ref={menuRef}>
+                    <button type="button" className="tday-link" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((m) => !m)}>
+                        Always record…
                     </button>
-                ))}
-                {item.meeting_url && (
-                    <button type="button" className="tday-link" onClick={() => void rule({ kind: "call_link", value: "", action: "always" }, "Meetings with a call link record from now on")}>
-                        Always record meetings with a call link
-                    </button>
-                )}
-            </div>
+                    {menu && (
+                        <div className="tday-menu" role="menu" aria-label="Always record">
+                            {series && (
+                                <button type="button" role="menuitem" className="tday-menu__item" onClick={() => void rule({ kind: "series", value: series, action: "always" }, "Always recorded from now on")}>
+                                    This series
+                                </button>
+                            )}
+                            {named.map((p) => (
+                                <button
+                                    key={p.email}
+                                    type="button"
+                                    role="menuitem"
+                                    className="tday-menu__item"
+                                    onClick={() => void rule({ kind: "person", value: p.email, action: "always", label: p.name ?? undefined }, `Meetings with ${p.name ?? p.email} record from now on`)}
+                                >
+                                    Meetings with {p.name ?? p.email}
+                                </button>
+                            ))}
+                            {item.meeting_url && (
+                                <button type="button" role="menuitem" className="tday-menu__item" onClick={() => void rule({ kind: "call_link", value: "", action: "always" }, "Meetings with a call link record from now on")}>
+                                    Meetings with a call link
+                                </button>
+                            )}
+                            {series && (
+                                <>
+                                    <div className="tday-menu__sep" role="separator" />
+                                    <button type="button" role="menuitem" className="tday-menu__item" onClick={() => void rule({ kind: "series", value: series, action: "never" }, "Never recorded from now on")}>
+                                        Never record this series
+                                    </button>
+                                </>
+                            )}
+                        </div>
+                    )}
+                </div>
+            )}
             {ruleSaved && (
                 <p className="tday__note" role="status">
-                    {ruleSaved}. Rules are in Settings → Recording.
+                    {ruleSaved.said}. Rules are in Settings → Recording.{" "}
+                    {ruleSaved.undo && (
+                        <button type="button" className="tday-link" onClick={() => void undo()}>
+                            Undo
+                        </button>
+                    )}
                 </p>
             )}
         </>

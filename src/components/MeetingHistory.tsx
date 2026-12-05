@@ -20,7 +20,7 @@ import "../features/settings/StorageSettings.css";
 import { useRecordPicker } from "./RecordPicker";
 import { useUndoDelete } from "./UndoToast";
 import { YourDay } from "./YourDay";
-import { alwaysOnGroupLine, isAlwaysOn, localDay, splitAlwaysOn } from "../lib/todayLogic";
+import { alwaysOnGroupLine, isAlwaysOn, localDay, offersYourDay, splitAlwaysOn } from "../lib/todayLogic";
 import "./TodayCard.css";
 
 /** "Class" / "Personal" tag; meetings (the default) get none. */
@@ -403,7 +403,7 @@ export function MeetingHistory({
                         <div className="group-head has-yday">
                             {group.label}
                             <span className="group-head__count">{group.meetings.length}</span>
-                            <YourDay day={day} recordings={group.meetings.length} compact />
+                            <YourDay day={day} recordings={group.meetings.length} compact offer={offersYourDay(group.meetings)} />
                         </div>
                         {others.map(renderRow)}
                         {alwaysOn.length > 0 && (

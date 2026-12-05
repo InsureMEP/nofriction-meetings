@@ -6,6 +6,7 @@ import {
     TODAY_NOTICE,
     alwaysOnError,
     alwaysOnGroupLine,
+    alwaysOnHeadline,
     alwaysOnLine,
     clockLabel,
     errorCode,
@@ -18,6 +19,7 @@ import {
     meetingAppsLine,
     missedReason,
     moreLine,
+    offersYourDay,
     parseQuietHours,
     quietHoursText,
     recordingLink,
@@ -125,9 +127,11 @@ test("+N more and the summary", () => {
             item("d", "15:00", "16:00", { state: "canceled" }),
             item("e", "07:00", "08:00", { state: "recorded" }),
         ]),
-        "4 meetings, 2 will record",
+        "4 meetings · 1 recording now · 1 to go",
     );
     assert.equal(todaySummary([item("a", "09:00", "10:00", { record: false })]), "1 meeting");
+    assert.equal(todaySummary([item("a", "09:00", "10:00"), item("b", "11:00", "12:00")]), "2 meetings · 2 to go");
+    assert.equal(todaySummary([item("a", "09:00", "10:00", { state: "recording" })]), "1 meeting · 1 recording now");
 });
 
 test("times (TZ=UTC in tests)", () => {
@@ -169,7 +173,24 @@ test("the Always on card's line and start errors", () => {
     assert.equal(alwaysOnLine(v("listening")), "Listening");
     assert.equal(alwaysOnLine(v("paused", "Paused: battery low")), "Paused: battery low");
     assert.equal(alwaysOnLine(v("off")), "Off");
-    assert.match(alwaysOnLine(v("yielded")), /recording has the microphone/);
+    assert.equal(alwaysOnLine(v("yielded")), "Paused while a recording runs. Listens again after.");
+    const until = "2026-12-03T11:20:00Z";
+    const owner = { ...v("paused", "Paused"), reason: "owner" as const, paused_until: until };
+    assert.equal(alwaysOnLine(owner), `Paused until ${timeLabel(until)}`);
+    assert.equal(alwaysOnLine({ ...owner, paused_until: null }), "Paused");
+    // The Record screen's headline
+    assert.equal(alwaysOnHeadline(null), null);
+    assert.equal(alwaysOnHeadline({ ...v("off"), enabled: false }), null);
+    assert.equal(alwaysOnHeadline(v("starting")), null);
+    assert.equal(alwaysOnHeadline(v("listening")), "Always on is listening");
+    assert.equal(alwaysOnHeadline(owner), "Always on is paused until 11:20 AM");
+    assert.equal(alwaysOnHeadline({ ...owner, paused_until: null }), "Always on is paused");
+    const paused = (reason: AlwaysOnView["reason"]) => alwaysOnHeadline({ ...v("paused"), reason });
+    assert.equal(paused("battery"), "Always on is paused: battery low");
+    assert.equal(paused("quiet_hours"), "Always on is paused: quiet hours");
+    assert.equal(paused("disk"), "Always on is paused: the disk is almost full");
+    assert.equal(paused("mic"), "Always on is paused: the microphone is unavailable");
+    assert.equal(paused("couldnt_save"), "Always on is paused: lines couldn't be saved");
     assert.equal(alwaysOnError("MODEL_MISSING: x").download, true);
     assert.equal(alwaysOnError("NOTICE_REQUIRED: x").notice, true);
     assert.match(alwaysOnError("MIC_DENIED: x").text, /^Microphone access is off/);
@@ -242,7 +263,7 @@ test("meeting apps on this Mac", () => {
         ]),
         "Meeting apps on this Mac: Zoom, Microsoft Teams, Safari (for Google Meet)",
     );
-    assert.equal(meetingAppsLine([]), "No meeting apps found on this Mac.");
+    assert.equal(meetingAppsLine([]), "No meeting apps found on this Mac");
 });
 
 test("Your day: links, the cap line, the day and its errors", () => {
@@ -276,4 +297,11 @@ test("rules: what Settings lists and the series value", () => {
     assert.equal(ruleLine(r("call_link", "always", "Meetings with a call link")), "Always record meetings with a call link");
     assert.equal(seriesValue(item("a", "09:00", "10:00")), "EXT-a");
     assert.equal(seriesValue(item("a", "09:00", "10:00", { event_key: "l:EV-a@2026-12-03T09:00Z" })), "EV-a");
+});
+test("Make Your day only where it has something to do (E3, amended)", () => {
+    assert.equal(offersYourDay([]), false);
+    assert.equal(offersYourDay([{ started_by: null }]), false);
+    assert.equal(offersYourDay([{ started_by: "today" }]), false);
+    assert.equal(offersYourDay([{ started_by: "always_on" }]), true);
+    assert.equal(offersYourDay([{ started_by: null }, { started_by: "today" }]), true);
 });

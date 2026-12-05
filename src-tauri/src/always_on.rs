@@ -607,12 +607,16 @@ pub mod live {
         pub conversation_started: Option<String>,
         /// Lines waiting for their row (§11)
         pub waiting_lines: usize,
+        /// When the owner's Pause ends by itself (RFC 3339)
+        pub paused_until: Option<String>,
     }
 
     struct Runtime {
         on: bool,
         clock: ConversationClock,
         paused: Option<PauseReason>,
+        /// When the owner's Pause ends (Pause for 1 hour)
+        paused_until: Option<DateTime<Utc>>,
         /// A recording has the microphone; listen again when it stops
         yielded: bool,
         capturing: bool,
@@ -640,6 +644,7 @@ pub mod live {
                 on: false,
                 clock,
                 paused: None,
+                paused_until: None,
                 yielded: false,
                 capturing: false,
                 held: Vec::new(),
@@ -706,6 +711,10 @@ pub mod live {
                 conversation_started,
                 waiting_lines: st.held.len()
                     + st.orphans.iter().map(|(_, h)| h.len()).sum::<usize>(),
+                paused_until: st
+                    .paused_until
+                    .filter(|_| st.on && st.paused == Some(PauseReason::Owner))
+                    .map(|t| t.to_rfc3339()),
             }
         }
 
@@ -807,7 +816,13 @@ pub mod live {
         }
 
         async fn set_paused(&self, host: &dyn Host, reason: PauseReason) {
-            self.st.lock().paused = Some(reason);
+            {
+                let mut st = self.st.lock();
+                st.paused = Some(reason);
+                if reason != PauseReason::Owner {
+                    st.paused_until = None;
+                }
+            }
             self.release(host, Mode::Paused).await;
             log::info!("Always on: paused ({})", reason.as_str());
             host.changed();
@@ -1026,12 +1041,14 @@ pub mod live {
             self.try_capture(host).await;
         }
 
-        /// The owner's Pause.
+        /// The owner's Pause for 1 hour: it ends by itself at the next tick
+        /// after the hour, unless quiet hours, the battery or the disk say so.
         pub async fn pause(&self, host: &dyn Host) -> Result<(), AlwaysOnError> {
             let _op = self.op.lock().await;
             if !self.is_on() {
                 return Err(AlwaysOnError::Off);
             }
+            self.st.lock().paused_until = Some(host.now() + Duration::hours(1));
             self.set_paused(host, PauseReason::Owner).await;
             Ok(())
         }
@@ -1047,6 +1064,7 @@ pub mod live {
             {
                 let mut st = self.st.lock();
                 st.paused = None;
+                st.paused_until = None;
                 st.save_failed = false;
             }
             match want {
@@ -1137,14 +1155,26 @@ pub mod live {
             if slept {
                 self.restart_mic(host).await;
             }
-            let (current, save_failed, yielded) = {
+            let (current, save_failed, yielded, pause_over) = {
                 let mut st = self.st.lock();
-                (st.paused, std::mem::take(&mut st.save_failed), st.yielded)
+                // The owner's hour is over: the usual checks decide
+                let pause_over = st.paused == Some(PauseReason::Owner)
+                    && st.paused_until.is_some_and(|t| now >= t);
+                if pause_over {
+                    st.paused_until = None;
+                }
+                (
+                    st.paused,
+                    std::mem::take(&mut st.save_failed),
+                    st.yielded,
+                    pause_over,
+                )
             };
             let want = if save_failed {
                 Some(PauseReason::CouldntSave)
             } else {
-                self.wanted_pause(host, current).await
+                self.wanted_pause(host, current.filter(|_| !pause_over))
+                    .await
             };
             if want != current {
                 match want {
@@ -2385,6 +2415,23 @@ mod tests {
             Some("owner"),
             "the owner's Pause stays"
         );
+        assert!(live.status().paused_until.is_some());
+        // Pause for 1 hour: it ends by itself
+        f.run(&live, 3600).await;
+        assert_eq!(live.status().state, "listening", "the hour is over");
+        assert_eq!(live.status().paused_until, None);
+        // Resume clears it
+        live.pause(&f).await.unwrap();
+        live.resume(&f).await.unwrap();
+        assert_eq!(live.status().paused_until, None);
+        // The hour ends in quiet hours: quiet hours win
+        live.pause(&f).await.unwrap();
+        f.settings
+            .lock()
+            .insert(QUIET_HOURS_SETTING.into(), "00:00-23:59".into());
+        f.run(&live, 3600).await;
+        assert_eq!(live.status().reason, Some("quiet_hours"));
+        assert_eq!(live.status().paused_until, None);
         live.stop(&f).await;
         assert_eq!(live.pause(&f).await, Err(AlwaysOnError::Off));
     }

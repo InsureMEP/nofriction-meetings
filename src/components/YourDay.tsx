@@ -97,9 +97,11 @@ interface YourDayProps {
     recordings?: number;
     /** On a day's group in Recordings: one line, the page opens below it */
     compact?: boolean;
+    /** false: no Make Your day on this day; a Your day that exists (or was removed) still shows */
+    offer?: boolean;
 }
 
-export function YourDay({ day, recordings, compact = false }: YourDayProps) {
+export function YourDay({ day, recordings, compact = false, offer = true }: YourDayProps) {
     const caps = useCapabilities();
     const isPro = useIsPro();
     const [note, setNote] = useState<DayNote | null | undefined>(undefined);
@@ -135,6 +137,7 @@ export function YourDay({ day, recordings, compact = false }: YourDayProps) {
     };
 
     if (note === undefined) return null;
+    if (!offer && !note?.markdown && !note?.removed) return null;
     const made = !!note?.markdown;
     const button = (
         <button type="button" className={compact ? "tday-link" : "tday-btn"} onClick={() => void make()} disabled={making}>

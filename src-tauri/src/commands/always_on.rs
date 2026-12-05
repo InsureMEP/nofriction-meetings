@@ -224,7 +224,12 @@ pub async fn recording_notice_set(app: AppHandle, text: String) -> Result<String
 /// The tray's Copy recording notice: the text on the clipboard.
 #[tauri::command(rename_all = "camelCase")]
 pub async fn recording_notice_copy(app: AppHandle) -> Result<(), String> {
-    let state = app_state(&app).map_err(|e| e.to_string())?;
+    copy_notice_now(&app).await
+}
+/// The recording notice on the clipboard (the tray, and the start
+/// notifications' Copy recording notice action).
+pub async fn copy_notice_now(app: &AppHandle) -> Result<(), String> {
+    let state = app_state(app).map_err(|e| e.to_string())?;
     let text = notice_text(&state).await;
     if !write_clipboard(&text) {
         log::warn!("Copy recording notice: the clipboard refused the text");

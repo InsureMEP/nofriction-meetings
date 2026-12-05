@@ -13,7 +13,8 @@ import { NoteComposer } from "../NoteComposer";
 import { AskPanel } from "../AskPanel";
 import { UpNextCard, useUpNext } from "../UpNextCard";
 import { TodayCard } from "../TodayCard";
-import { AlwaysOnCard } from "../AlwaysOnCard";
+import { AlwaysOnCard, useAlwaysOn } from "../AlwaysOnCard";
+import { alwaysOnHeadline } from "../../lib/todayLogic";
 import { invoke } from "@tauri-apps/api/core";
 import { useRecording } from "../../hooks/useRecording";
 import { useTranscripts } from "../../hooks/useTranscripts";
@@ -92,6 +93,8 @@ export function RecordView({ recording, transcripts }: RecordViewProps) {
     const { upNext, dismiss } = useUpNext();
     const liveNotes = useLiveNotes(recording.meetingId, recording.isRecording);
     const screensAllowed = useScreensAllowed(recording.isRecording);
+    // Always on listening or paused is the idle screen's headline
+    const alwaysOn = useAlwaysOn();
 
     // Transcription health: a failure must never be silent (screenshots but no
     // transcript, with no explanation)
@@ -109,6 +112,7 @@ export function RecordView({ recording, transcripts }: RecordViewProps) {
     }, []);
 
     if (!recording.isRecording) {
+        const idleHeadline = alwaysOnHeadline(alwaysOn.view);
         return (
             <div className="record-view is-idle">
                 <LiveTranscriptView
@@ -116,10 +120,11 @@ export function RecordView({ recording, transcripts }: RecordViewProps) {
                     transcripts={[]}
                     onStartRecording={recordPicker.open}
                     idleExtra={upNext && <UpNextCard upNext={upNext} onStart={recordPicker.start} onDismiss={dismiss} />}
+                    idleStatus={idleHeadline ? { text: idleHeadline, live: alwaysOn.view?.state === "listening" } : null}
                     idleCards={
                         <>
-                            <AlwaysOnCard />
                             <TodayCard screensAllowed={screensAllowed} />
+                            <AlwaysOnCard />
                         </>
                     }
                 />

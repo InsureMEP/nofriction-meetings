@@ -1443,6 +1443,10 @@ pub mod live {
         async fn stop(&self) -> Result<(), String>;
         fn request_end(&self, meeting_id: &str);
         fn notify(&self, title: &str, body: &str);
+        /// A recording Today started by itself (with Copy recording notice)
+        fn notify_started(&self, title: &str, body: &str) {
+            self.notify(title, body)
+        }
         fn changed(&self);
         fn idle_seconds(&self) -> f64;
         fn window_in_front(&self) -> bool;
@@ -1698,7 +1702,7 @@ pub mod live {
                 }
                 log::info!("Today: item {} started recording {}", id, meeting_id);
                 let (t, b) = started_notice(&item.title);
-                host.notify(&t, &b);
+                host.notify_started(&t, &b);
             }
             Err(e) => {
                 let reason = miss_reason_for(&e);
@@ -1907,6 +1911,9 @@ pub mod live {
         }
         fn notify(&self, title: &str, body: &str) {
             crate::notifications::post(&self.app, title, body);
+        }
+        fn notify_started(&self, title: &str, body: &str) {
+            crate::notifications::post_started(&self.app, title, body);
         }
         fn changed(&self) {
             use tauri::Emitter;

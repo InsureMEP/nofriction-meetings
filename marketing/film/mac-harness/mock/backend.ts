@@ -868,7 +868,7 @@ if (ALWAYS_ON) {
 function aoView() {
     return {
         enabled: ao.enabled, notice_accepted: ao.notice, state: ao.state, reason: ao.reason, label: ao.label,
-        conversation: ao.conversation, conversation_started: null, waiting_lines: 0, quiet_hours: ao.quiet, keep: ao.keep, not_removed: 0,
+        conversation: ao.conversation, conversation_started: null, waiting_lines: 0, paused_until: null, quiet_hours: ao.quiet, keep: ao.keep, not_removed: 0,
     };
 }
 /** Always on's lines: the Personal script, one every few seconds, again and again */

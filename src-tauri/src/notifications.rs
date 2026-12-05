@@ -33,6 +33,12 @@ mod ffi {
     extern "C" {
         pub fn nf_notifications_request(ctx: *mut c_void, cb: Callback);
         pub fn nf_observe_app_activation(cb: Callback);
+        pub fn nf_notify_with_copy(
+            title: *const c_char,
+            body: *const c_char,
+            action_title: *const c_char,
+            cb: Callback,
+        ) -> bool;
     }
 }
 
@@ -132,6 +138,43 @@ pub fn post(app: &AppHandle, title: &str, body: &str) -> bool {
             log::warn!("🔔 Could not post notification: {}", e);
             false
         }
+    }
+}
+
+/// The Copy recording notice action on the start notifications.
+#[cfg_attr(any(test, not(target_os = "macos")), allow(dead_code))]
+pub const COPY_NOTICE_ACTION: &str = "Copy recording notice";
+
+/// A recording started by itself (Today, Record by itself): posted with a
+/// Copy recording notice action through the Swift bridge; where the bridge
+/// can't post (not a bundled app), as `post`.
+pub fn post_started(app: &AppHandle, title: &str, body: &str) -> bool {
+    #[cfg(all(target_os = "macos", not(test)))]
+    {
+        use std::ffi::CString;
+        if let (Ok(t), Ok(b), Ok(a)) = (
+            CString::new(title),
+            CString::new(body),
+            CString::new(COPY_NOTICE_ACTION),
+        ) {
+            let _ = APP.set(app.clone());
+            if unsafe { ffi::nf_notify_with_copy(t.as_ptr(), b.as_ptr(), a.as_ptr(), on_copy_notice) } {
+                *LAST_POSTED.lock() = Some(Instant::now());
+                return true;
+            }
+        }
+    }
+    post(app, title, body)
+}
+
+#[cfg(all(target_os = "macos", not(test)))]
+extern "C" fn on_copy_notice(_ctx: *mut std::os::raw::c_void, _json: *const std::os::raw::c_char) {
+    if let Some(app) = APP.get().cloned() {
+        tauri::async_runtime::spawn(async move {
+            if let Err(e) = crate::commands::always_on::copy_notice_now(&app).await {
+                log::warn!("🔔 Copy recording notice from a notification failed: {}", e);
+            }
+        });
     }
 }
 

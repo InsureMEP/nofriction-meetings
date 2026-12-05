@@ -22,6 +22,8 @@ interface LiveTranscriptProps {
     idleExtra?: React.ReactNode;
     /** Shown below the Record button on the idle screen (Today, Always on) */
     idleCards?: React.ReactNode;
+    /** The idle headline instead of "Ready when you are" (Always on listening or paused); a red dot when live */
+    idleStatus?: { text: string; live: boolean } | null;
 }
 
 interface Paragraph {
@@ -79,7 +81,7 @@ export function interleave(paragraphs: Paragraph[], notes: TypedNote[]): Row[] {
     return rows.sort((a, b) => a.at - b.at);
 }
 
-export function LiveTranscriptView({ transcripts, isRecording, onStartRecording, notes = [], idleExtra, idleCards }: LiveTranscriptProps) {
+export function LiveTranscriptView({ transcripts, isRecording, onStartRecording, notes = [], idleExtra, idleCards, idleStatus }: LiveTranscriptProps) {
     const containerRef = useRef<HTMLDivElement>(null);
     const followRef = useRef(true);
 
@@ -118,7 +120,12 @@ export function LiveTranscriptView({ transcripts, isRecording, onStartRecording,
                     </div>
                 )}
                 {/* Something is starting: that is the headline, and the promise follows it */}
-                {!(idleExtra && !isRecording) && <p className="lt-empty__title">{isRecording ? "Listening" : "Ready when you are"}</p>}
+                {!(idleExtra && !isRecording) && (
+                    <p className="lt-empty__title">
+                        {!isRecording && idleStatus?.live && <span className="lt-empty__title-dot" aria-hidden />}
+                        {isRecording ? "Listening" : (idleStatus?.text ?? "Ready when you are")}
+                    </p>
+                )}
                 {!isRecording && idleExtra}
                 {isRecording ? (
                     <p className="lt-empty__hint">Words appear here as they're spoken. Type a note below at any moment.</p>

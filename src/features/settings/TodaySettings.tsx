@@ -1,7 +1,8 @@
 // Settings for Today and Always on (docs/AUTO_RECORDING.md §5.1-§5.6, §6.9):
-// Recording → Starting → Plan today from my calendar; Recording → Rules,
-// Always on, Quiet hours, Keep Always on for, the recording notice and the
-// meeting apps on this Mac; General → Open at login. Every value is checked
+// Recording → Starting → Plan today from my calendar and Open at login;
+// Recording → Rules and the meeting apps on this Mac (while Today is on),
+// Always on, Quiet hours (while Always on is on), Keep Always on for and the
+// recording notice. Every value is checked
 // again by the backend (commands/today.rs, commands/always_on.rs).
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -118,7 +119,7 @@ export function PlanTodayRow({ showToast }: { showToast: ShowToast }) {
                 />
             </div>
             {notice && (
-                <NoticeDialog title="Plan today from my calendar" text={TODAY_NOTICE} busy={busy} onContinue={() => void turn(true, true)} onNotNow={() => setNotice(false)} />
+                <NoticeDialog title="Plan today from my calendar" text={TODAY_NOTICE} busy={busy} loginOption onContinue={() => void turn(true, true)} onNotNow={() => setNotice(false)} />
             )}
         </>
     );
@@ -127,9 +128,20 @@ export function PlanTodayRow({ showToast }: { showToast: ShowToast }) {
 // ── Rules, Always on, Quiet hours, Keep Always on for, the notice ───────
 
 export function TodaySettings({ showToast }: { showToast: ShowToast }) {
+    // Rules only matter while Today is on
+    const [todayOn, setTodayOn] = useState(false);
+    useEffect(() => {
+        const load = () =>
+            todayApi
+                .get()
+                .then((v) => setTodayOn(v.enabled))
+                .catch(() => setTodayOn(false));
+        load();
+        return onEvent(TODAY_CHANGED_EVENT, load);
+    }, []);
     return (
         <>
-            <RulesSection showToast={showToast} />
+            {todayOn && <RulesSection showToast={showToast} />}
             <AlwaysOnSection showToast={showToast} />
             <RecordingNoticeSection showToast={showToast} />
         </>
@@ -283,6 +295,7 @@ function AlwaysOnSection({ showToast }: { showToast: ShowToast }) {
                 </div>
                 <Toggle on={view.enabled} label="Always on" disabled={busy} onChange={(next) => (next && !view.notice_accepted ? setNotice(true) : void turn(next, false))} />
             </div>
+            {view.enabled && (
             <div className="settings-row">
                 <div className="settings-label">
                     <span className="label-main">Quiet hours</span>
@@ -319,6 +332,7 @@ function AlwaysOnSection({ showToast }: { showToast: ShowToast }) {
                     />
                 </div>
             </div>
+            )}
             <div className="settings-row">
                 <div className="settings-label">
                     <span className="label-main">Keep Always on for</span>
@@ -337,7 +351,7 @@ function AlwaysOnSection({ showToast }: { showToast: ShowToast }) {
                     ))}
                 </select>
             </div>
-            {notice && <NoticeDialog title="Always on" text={ALWAYS_ON_NOTICE} busy={busy} onContinue={() => void turn(true, true)} onNotNow={() => setNotice(false)} />}
+            {notice && <NoticeDialog title="Always on" text={ALWAYS_ON_NOTICE} busy={busy} loginOption onContinue={() => void turn(true, true)} onNotNow={() => setNotice(false)} />}
         </section>
     );
 }
@@ -391,9 +405,8 @@ function RecordingNoticeSection({ showToast }: { showToast: ShowToast }) {
     );
 }
 
-// ── General → Open at login ─────────────────────────────────────────────
-
-export function GeneralSettings({ showToast }: { showToast: ShowToast }) {
+// ── Starting → Open at login ────────────────────────────────────────────
+export function OpenAtLoginRow({ showToast }: { showToast: ShowToast }) {
     const [status, setStatus] = useState<LoginStatus | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
@@ -425,8 +438,6 @@ export function GeneralSettings({ showToast }: { showToast: ShowToast }) {
     };
 
     return (
-        <section className="settings-section">
-            <h3>General</h3>
             <div className="settings-row">
                 <div className="settings-label">
                     <span className="label-main">Open at login</span>
@@ -452,6 +463,5 @@ export function GeneralSettings({ showToast }: { showToast: ShowToast }) {
                     <Toggle on={on} label="Open at login" disabled={status === null || busy} onChange={(next) => void set(next)} />
                 </div>
             </div>
-        </section>
     );
 }

@@ -96,6 +96,8 @@ export interface AlwaysOnView {
     conversation: string | null;
     conversation_started: string | null;
     waiting_lines: number;
+    /** When Pause for 1 hour ends (RFC 3339), while the owner's pause runs */
+    paused_until?: string | null;
     quiet_hours: string;
     keep: string;
     not_removed: number;
@@ -233,13 +235,16 @@ export function timeRange(startIso: string, endIso: string): string {
     return ap === bp ? `${at} – ${b}` : `${a} – ${b}`;
 }
 
-/** The card's headline under "Today": "4 meetings, 3 will record". */
+/** The card's headline under "Today": "4 meetings · 1 recording now · 1 to go". */
 export function todaySummary(items: PlanItem[]): string {
     const live = items.filter((i) => i.state !== "canceled");
     if (live.length === 0) return "Nothing on your calendar today";
-    const will = live.filter((i) => i.record && (i.state === "planned" || i.state === "recording")).length;
-    const n = `${live.length} ${live.length === 1 ? "meeting" : "meetings"}`;
-    return will > 0 ? `${n}, ${will} will record` : n;
+    const now = live.filter((i) => i.state === "recording").length;
+    const toGo = live.filter((i) => i.record && i.state === "planned").length;
+    const parts = [`${live.length} ${live.length === 1 ? "meeting" : "meetings"}`];
+    if (now > 0) parts.push(`${now} recording now`);
+    if (toGo > 0) parts.push(`${toGo} to go`);
+    return parts.join(" · ");
 }
 
 /** The backend's error code: "CALENDAR_DENIED: …" → "CALENDAR_DENIED". */
@@ -272,12 +277,33 @@ export function alwaysOnLine(v: AlwaysOnView): string {
         case "listening":
             return "Listening";
         case "yielded":
-            return "A recording has the microphone. Always on listens again when it stops.";
+            return "Paused while a recording runs. Listens again after.";
         case "paused":
+            if (v.reason === "owner" && v.paused_until) return `Paused until ${timeLabel(v.paused_until)}`;
             return v.label ?? "Paused";
         default:
             return "Off";
     }
+}
+
+const PAUSED_BECAUSE: Record<PauseReason, string> = {
+    owner: "",
+    battery: "battery low",
+    quiet_hours: "quiet hours",
+    disk: "the disk is almost full",
+    mic: "the microphone is unavailable",
+    couldnt_save: "lines couldn't be saved",
+};
+
+/** The Record screen's idle headline while Always on is on (null: the usual one). */
+export function alwaysOnHeadline(v: AlwaysOnView | null | undefined): string | null {
+    if (!v || !v.enabled || v.state === "off") return null;
+    if (v.state === "listening") return "Always on is listening";
+    if (v.state !== "paused") return null;
+    if (v.reason === "owner" || !v.reason) {
+        return v.paused_until ? `Always on is paused until ${timeLabel(v.paused_until)}` : "Always on is paused";
+    }
+    return `Always on is paused: ${PAUSED_BECAUSE[v.reason]}`;
 }
 
 /** What Turning Always on said, for the card (§11). */
@@ -381,11 +407,16 @@ export function startedByLine(startedBy: string | null | undefined): string | nu
 
 /** "Meeting apps on this Mac: Zoom, Microsoft Teams, Safari (for Google Meet)". */
 export function meetingAppsLine(apps: InstalledApp[]): string {
-    if (apps.length === 0) return "No meeting apps found on this Mac.";
+    if (apps.length === 0) return "No meeting apps found on this Mac";
     return `Meeting apps on this Mac: ${apps.map((a) => (a.for_meet ? `${a.name} (for Google Meet)` : a.name)).join(", ")}`;
 }
 
 // ── Your day ────────────────────────────────────────────────────────────
+
+/** Make Your day is offered on days with 2+ recordings or any Always on conversation (E3, amended 2026-12-04). */
+export function offersYourDay(meetings: Startable[]): boolean {
+    return meetings.length >= 2 || meetings.some(isAlwaysOn);
+}
 
 /** "Made from 12 of 15 recordings (the longest 40 are used)", only past the cap. */
 export function madeFromLine(used: number, total: number): string | null {

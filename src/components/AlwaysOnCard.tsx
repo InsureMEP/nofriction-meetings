@@ -3,14 +3,16 @@
 // saved as a Personal recording in the Always on notebook. The card shows
 // Listening with a level meter, the current conversation's lines, Type a
 // note (into the current conversation, starting one if none is open),
-// Pause and Turn off, and the reason when paused. The first time, the
-// Always on notice (Continue / Not now). docs/AUTO_RECORDING.md §5.5, §6.7.
+// Pause for 1 hour and Turn off, and the reason when paused. Off, it is one
+// row with a switch and Not now (then hidden; the menu bar still turns it
+// on). The first time, the Always on notice (Continue / Not now).
+// docs/AUTO_RECORDING.md §5.5, §6.7.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { MicIcon } from "./icons";
 import { LiveTranscriptView } from "./LiveTranscript";
 import { NoteComposer } from "./NoteComposer";
-import { NoticeDialog } from "./TodayCard";
+import { NoticeDialog, Switch, readFlag, writeFlag } from "./TodayCard";
 import type { LiveTranscript } from "../hooks/useTranscripts";
 import type { TranscriptEvent } from "../lib/tauri";
 import { splitMarkers, type StoredMarker, type TypedNote } from "../lib/studyLogic";
@@ -20,6 +22,8 @@ import { ALWAYS_ON_NOTICE, alwaysOnError, alwaysOnLine, type AlwaysOnView } from
 import "./TodayCard.css";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+/** Not now on the off row, kept on this Mac. */
+const ALWAYS_ON_OFFER_DISMISSED = "nf.alwaysOnOfferDismissed";
 
 /** The Always on status, kept fresh. */
 export function useAlwaysOn() {
@@ -98,6 +102,7 @@ export function AlwaysOnCard() {
     const [error, setError] = useState<{ text: string; download: boolean } | null>(null);
     const [downloadPct, setDownloadPct] = useState<number | null>(null);
     const [notes, setNotes] = useState<TypedNote[]>([]);
+    const [dismissed, setDismissed] = useState(() => readFlag(ALWAYS_ON_OFFER_DISMISSED));
     const listening = view?.state === "listening";
     const heard = useHeard(!!view?.enabled);
 
@@ -181,6 +186,7 @@ export function AlwaysOnCard() {
             title="Always on"
             text={ALWAYS_ON_NOTICE}
             busy={busy}
+            loginOption
             onContinue={() => void turnOn(true)}
             onNotNow={() => setNotice(false)}
         />
@@ -201,19 +207,31 @@ export function AlwaysOnCard() {
     );
 
     if (!view.enabled) {
+        // Not now hides it; the menu bar's Always on still opens the notice
+        if (dismissed && !error && !notice && downloadPct === null) return null;
         return (
             <section className="tday aocard is-off" aria-label="Always on">
-                <header className="tday__head">
+                <div className="aocard__offer">
                     <MicIcon size={14} strokeWidth={1.75} />
-                    <span className="tday__name">Always on</span>
-                </header>
-                <p className="tday__line">Keeps the microphone on and writes down every conversation on this Mac, in the background.</p>
-                {errorLine}
-                <div className="aocard__actions">
-                    <button type="button" className="tday-btn" onClick={start} disabled={busy || downloadPct !== null}>
-                        {busy ? "Starting…" : "Turn on Always on"}
-                    </button>
+                    <div className="aocard__offer-text">
+                        <span className="tday__name">Always on</span>
+                        <p className="tday__line">{busy ? "Starting…" : "Write down every conversation on this Mac."}</p>
+                    </div>
+                    {!dismissed && (
+                        <button
+                            type="button"
+                            className="tday-btn is-quiet is-small"
+                            onClick={() => {
+                                writeFlag(ALWAYS_ON_OFFER_DISMISSED);
+                                setDismissed(true);
+                            }}
+                        >
+                            Not now
+                        </button>
+                    )}
+                    <Switch checked={false} label="Always on" disabled={busy || downloadPct !== null} onChange={(next) => next && start()} />
                 </div>
+                {errorLine}
                 {noticeDialog}
             </section>
         );
@@ -228,6 +246,7 @@ export function AlwaysOnCard() {
                 <MicIcon size={14} strokeWidth={1.75} />
                 <span className="tday__name">Always on</span>
                 <span className="tday__summary" role="status">
+                    {listening && <span className="aocard__dot" aria-hidden />}
                     {alwaysOnLine(view)}
                 </span>
                 {listening && (
@@ -266,7 +285,7 @@ export function AlwaysOnCard() {
                     </button>
                 ) : (
                     <button type="button" className="tday-btn" onClick={() => void act(alwaysOnApi.pause)} disabled={busy || view.state === "starting"}>
-                        Pause
+                        Pause for 1 hour
                     </button>
                 )}
                 <button type="button" className="tday-btn is-quiet" onClick={() => void act(() => alwaysOnApi.set(false, false))} disabled={busy}>

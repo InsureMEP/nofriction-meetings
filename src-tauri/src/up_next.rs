@@ -548,7 +548,7 @@ pub mod live {
                 let Some(state) = app.try_state::<AppState>() else { return };
                 if is_recording(&state) {
                     let (t, b) = started_notice(&s);
-                    crate::notifications::post(&app, &t, &b);
+                    crate::notifications::post_started(&app, &t, &b);
                     return;
                 }
             }
