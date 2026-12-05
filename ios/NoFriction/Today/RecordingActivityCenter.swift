@@ -4,8 +4,8 @@ import WidgetKit
 
 /// The Live Activity (docs/AUTO_RECORDING.md §7.6, E4): one at a time, for
 /// the recording or Always on that runs. It starts and ends with each, says
-/// only "Recording · Meeting · 12:04" or "Always on · listening" (no title,
-/// notebook or text), and is restarted at foreground if one is running
+/// only "Recording · Meeting · 12:04" or "Listening" with the conversation's
+/// minutes (no title, notebook or text), and is restarted at foreground if one is running
 /// without it (after a crash). iOS refuses a new one from the background;
 /// that start is retried at the next foreground.
 @MainActor
@@ -19,6 +19,8 @@ final class RecordingActivityCenter {
     private var wanted: (kind: String, state: RecordingActivityAttributes.ContentState)?
     /// Always on is listening under the recording: it comes back after
     private var alwaysOnSince: Date?
+    /// The conversation Always on is writing down, since when
+    private var conversationSince: Date?
 
     private var enabled: Bool { ActivityAuthorizationInfo().areActivitiesEnabled }
 
@@ -40,7 +42,8 @@ final class RecordingActivityCenter {
 
     func recordingEnded() {
         if let since = alwaysOnSince {
-            show(RecordingActivityAttributes.alwaysOn, .init(startedAt: since, paused: false, listening: true, marks: 0))
+            show(RecordingActivityAttributes.alwaysOn, .init(startedAt: since, paused: false, listening: true, marks: 0,
+                                                             conversationStartedAt: conversationSince))
         } else {
             end()
         }
@@ -51,11 +54,21 @@ final class RecordingActivityCenter {
         RecordingIntents.shared?.set(true, forKey: RecordingIntents.alwaysOnRunningKey)
         ControlCenter.shared.reloadControls(ofKind: Self.alwaysOnControlKind)
         guard wanted == nil || wanted?.kind == RecordingActivityAttributes.alwaysOn else { return }
-        show(RecordingActivityAttributes.alwaysOn, .init(startedAt: start, paused: false, listening: true, marks: 0))
+        show(RecordingActivityAttributes.alwaysOn, .init(startedAt: start, paused: false, listening: true, marks: 0,
+                                                         conversationStartedAt: conversationSince))
     }
-
+    /// A conversation opened (its start), or finished or was deleted (nil): the minutes show or go
+    func alwaysOnConversation(startedAt start: Date?) {
+        guard conversationSince != start else { return }
+        conversationSince = start
+        guard var w = wanted, w.kind == RecordingActivityAttributes.alwaysOn else { return }
+        w.state.conversationStartedAt = start
+        w.state.marks = 0
+        update(w.state)
+    }
     func alwaysOnEnded() {
         alwaysOnSince = nil
+        conversationSince = nil
         RecordingIntents.shared?.set(false, forKey: RecordingIntents.alwaysOnRunningKey)
         ControlCenter.shared.reloadControls(ofKind: Self.alwaysOnControlKind)
         if wanted?.kind == RecordingActivityAttributes.alwaysOn { end() }

@@ -329,6 +329,100 @@ final class AlwaysOnControllerTests: XCTestCase {
     func testTheDefaultPartIsFiveMinutes() {
         XCTAssertEqual(PartWriter.partSeconds, 300)
     }
+
+    /// A-5: the morning plan made while quiet hours stopped Always on is one notification at their end.
+    func testThePlanMadeInQuietHoursRidesOnTheirEndReminder() async throws {
+        let c = make()
+        var posted: [(id: String, title: String, body: String, at: Date?)] = []
+        c.env.notify = { id, title, body, at in posted.append((id, title, body, at)) }
+        XCTAssertFalse(c.mergePlanNotice(title: "Today: 4 meetings, 3 will record"), "nothing pending: the plan posts its own")
+        defaults.set("10:00-11:00", forKey: AlwaysOnController.Keys.quietHours)
+        try await c.turnOn(noticeAccepted: true)
+        now = t0.addingTimeInterval(3600)   // 10:00 in Los Angeles
+        c.tick()
+        let reminder = try XCTUnwrap(posted.first { $0.id == AlwaysOnController.quietOverID })
+        XCTAssertEqual(reminder.at, t0.addingTimeInterval(7200))
+        now = t0.addingTimeInterval(5400)
+        XCTAssertTrue(c.mergePlanNotice(title: "Today: 4 meetings, 3 will record"))
+        let merged = try XCTUnwrap(posted.last)
+        XCTAssertEqual(merged.id, AlwaysOnController.quietOverID, "the same request, replaced")
+        XCTAssertEqual(merged.title, "Today: 4 meetings, 3 will record")
+        XCTAssertEqual(merged.body, "Tap to turn Always on back on.")
+        XCTAssertEqual(merged.at, reminder.at, "the same moment")
+        now = t0.addingTimeInterval(7300)
+        XCTAssertFalse(c.mergePlanNotice(title: "Today: 1 meeting, 1 will record"), "it fired: the plan posts its own")
+    }
+
+    /// The Live Activity's Mark: ★ in the open conversation, opening one if none is open.
+    func testMarkGoesIntoTheOpenConversationOrOpensOne() async throws {
+        let c = make()
+        XCTAssertNil(c.addMark(), "not listening")
+        try await c.turnOn(noticeAccepted: true)
+        try await waitForTranscriber(1)
+        let first = try XCTUnwrap(c.addMark())
+        let opened = try XCTUnwrap(c.conversationID)
+        XCTAssertEqual(first.meeting?.id, opened)
+        XCTAssertEqual(first.markerKind, .default)
+        say(c, "The launch moved to the second week of March.", at: 10, base: 0)
+        XCTAssertEqual(c.conversationID, opened, "the line goes into the same conversation")
+        let second = try XCTUnwrap(c.addMark())
+        XCTAssertEqual(second.meeting?.id, opened)
+        XCTAssertEqual(try context.fetch(FetchDescriptor<Meeting>()).count, 1)
+        XCTAssertEqual(try context.fetch(FetchDescriptor<MomentMarker>()).filter { !$0.isTypedNote }.count, 2)
+    }
+}
+
+/// E3 (amended 2b) and A-14: where Your day is offered, and the watch's line on the Always on card.
+@MainActor
+final class AlwaysOnCardLogicTests: XCTestCase {
+    private let la = TimeZone(identifier: "America/Los_Angeles")!
+    private let now = ISO8601DateFormatter().date(from: "2026-12-03T20:00:00Z")!   // 12:00 in Los Angeles
+
+    private func meeting(_ hoursAgo: Double, alwaysOn: Bool) -> Meeting {
+        let m = Meeting(title: "M", startedAt: now.addingTimeInterval(-hoursAgo * 3600))
+        if alwaysOn { m.startedBy = Meeting.StartedBy.alwaysOn }
+        return m
+    }
+
+    func testYourDayIsOfferedOnlyWhereItHasSomethingToDo() {
+        XCTAssertFalse(YourDayOffer.today(meetings: [], now: now, timeZone: la))
+        XCTAssertFalse(YourDayOffer.today(meetings: [meeting(1, alwaysOn: false)], now: now, timeZone: la), "a recording isn't a conversation")
+        XCTAssertFalse(YourDayOffer.today(meetings: [meeting(13, alwaysOn: true)], now: now, timeZone: la), "yesterday's conversation")
+        XCTAssertTrue(YourDayOffer.today(meetings: [meeting(2, alwaysOn: true)], now: now, timeZone: la))
+        XCTAssertFalse(YourDayOffer.day([meeting(1, alwaysOn: false)]), "one recording: its own notes are enough")
+        XCTAssertTrue(YourDayOffer.day([meeting(1, alwaysOn: false), meeting(2, alwaysOn: false)]))
+        XCTAssertTrue(YourDayOffer.day([meeting(1, alwaysOn: true)]))
+        XCTAssertFalse(YourDayOffer.day([]))
+    }
+
+    func testTheWatchLineSaysWhetherTheWatchListens() throws {
+        let us = Locale(identifier: "en_US")
+        let since = ISO8601DateFormatter().date(from: "2026-12-03T17:14:00Z")!   // 9:14 AM
+        let lastEnd = now.addingTimeInterval(-300)
+        let listening = try XCTUnwrap(WatchListeningLine.text(since: since, lastEnd: lastEnd, final: false, now: now, locale: us, timeZone: la))
+        XCTAssertTrue(listening.hasPrefix("Apple Watch: listening since 9:14"), listening)
+        XCTAssertNil(WatchListeningLine.text(since: since, lastEnd: now.addingTimeInterval(-11 * 60), final: false, now: now, locale: us, timeZone: la),
+                     "no part for 11 minutes: not known to listen")
+        let off = try XCTUnwrap(WatchListeningLine.text(since: since, lastEnd: ISO8601DateFormatter().date(from: "2026-12-03T18:02:00Z")!,
+                                                        final: true, now: now, locale: us, timeZone: la))
+        XCTAssertTrue(off.hasPrefix("Apple Watch: off since 10:02"), off)
+        XCTAssertNil(WatchListeningLine.text(since: nil, lastEnd: nil, final: false, now: now), "nothing known: the instruction shows")
+
+        // What the parts write: the session's first start, its latest end, final once the last arrives
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "WatchLine-\(UUID().uuidString)"))
+        let session = UUID()
+        WatchListeningLine.record(session: session, startedAt: since.addingTimeInterval(300), endedAt: since.addingTimeInterval(600), final: false, defaults: defaults)
+        WatchListeningLine.record(session: session, startedAt: since, endedAt: since.addingTimeInterval(300), final: false, defaults: defaults)
+        XCTAssertEqual(defaults.double(forKey: WatchListeningLine.sinceKey), since.timeIntervalSince1970)
+        XCTAssertEqual(defaults.double(forKey: WatchListeningLine.lastEndKey), since.addingTimeInterval(600).timeIntervalSince1970)
+        XCTAssertFalse(defaults.bool(forKey: WatchListeningLine.finalKey))
+        WatchListeningLine.record(session: session, startedAt: since.addingTimeInterval(600), endedAt: since.addingTimeInterval(700), final: true, defaults: defaults)
+        XCTAssertTrue(defaults.bool(forKey: WatchListeningLine.finalKey))
+        // A new session starts over
+        WatchListeningLine.record(session: UUID(), startedAt: now, endedAt: now.addingTimeInterval(300), final: false, defaults: defaults)
+        XCTAssertEqual(defaults.double(forKey: WatchListeningLine.sinceKey), now.timeIntervalSince1970)
+        XCTAssertFalse(defaults.bool(forKey: WatchListeningLine.finalKey))
+    }
 }
 
 /// PartWriter with real audio: parts rotate after `partSeconds`, in the watch format.

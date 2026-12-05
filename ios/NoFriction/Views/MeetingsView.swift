@@ -156,8 +156,9 @@ struct MeetingsView: View {
                 }
                 ForEach(sections) { section in
                     Section(section.title) {
-                        // The day's Your day (Pro): the page, or Make Your day
-                        if query.isEmpty {
+                        // The day's Your day (Pro): the page, or Make Your day on a day
+                        // with 2+ recordings or a conversation (E3, amended 2b)
+                        if query.isEmpty, YourDayOffer.day(section.meetings) || dayNotes.contains(where: { $0.day == section.day }) {
                             NavigationLink {
                                 YourDayPage(day: section.day)
                             } label: {

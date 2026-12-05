@@ -464,6 +464,30 @@ final class WatchTransferAdditionsTests: XCTestCase {
         XCTAssertEqual(WatchTodayItem.parseChange(change)?.recordOn, "watch")
         XCTAssertNil(WatchTodayItem.parseChange([WatchTransfer.Key.todayChange: ["item2", "mac"]]))
     }
+
+    /// A-9: a missed meeting carries why in an optional 8th field; 7-field rows (an older iPhone) still read.
+    func testTheMissedReasonIsAnOptionalEighthField() {
+        let missed = WatchTodayItem(id: "m1", title: "Standup", start: t0, end: t0.addingTimeInterval(900), recordOn: "iphone",
+                                    record: true, state: "missed", reason: String(repeating: "r", count: 100))
+        let planned = WatchTodayItem(id: "p1", title: "Review", start: t0.addingTimeInterval(1800), end: t0.addingTimeInterval(2700),
+                                     recordOn: "watch", record: true, state: "planned", reason: "ignored")
+        let rows = WatchTodayItem.context([missed, planned])
+        XCTAssertEqual(rows[0].count, 8)
+        XCTAssertEqual(rows[1].count, 7, "only a missed meeting sends a reason")
+        let read = WatchTodayItem.items(fromContext: [WatchTransfer.Key.todayPlan: rows])
+        XCTAssertEqual(read.map(\.id), ["m1", "p1"])
+        XCTAssertEqual(read[0].reason?.count, 80, "cut to 80 characters")
+        XCTAssertNil(read[1].reason)
+        // An older iPhone: 7 fields, no reason
+        let old: [Any] = [["m2", "Sync", t0, t0.addingTimeInterval(600), "iphone", true, "missed"]]
+        let older = WatchTodayItem.items(fromContext: [WatchTransfer.Key.todayPlan: old])
+        XCTAssertEqual(older.count, 1)
+        XCTAssertNil(older[0].reason)
+        // A newer iPhone's 8th field of the wrong type is ignored, the row still reads
+        let odd: [Any] = [["m3", "Sync", t0, t0.addingTimeInterval(600), "iphone", true, "missed", 42]]
+        XCTAssertEqual(WatchTodayItem.items(fromContext: [WatchTransfer.Key.todayPlan: odd]).first?.reason, nil)
+        XCTAssertEqual(WatchTodayItem.items(fromContext: [WatchTransfer.Key.todayPlan: odd]).count, 1)
+    }
 }
 
 /// The complication's state in the App Group (§8.6) and the Today
@@ -493,6 +517,23 @@ final class ComplicationAndTodayTests: XCTestCase {
         XCTAssertTrue(ComplicationState(alwaysOn: false, next: nil).write(defaults))
         XCTAssertEqual(ComplicationState.read(defaults), ComplicationState(alwaysOn: false, next: nil))
         XCTAssertEqual(ComplicationState(alwaysOn: true, next: t0).nextText(timeZone: TimeZone(identifier: "UTC")!)?.hasPrefix("Next "), true)
+    }
+
+    /// A-9: the Today page says where each meeting records and why one was missed.
+    func testTheTodayPageLines() {
+        XCTAssertNil(TodayPageView.line(item("a", at: 0)), "on the watch: the switch says it")
+        XCTAssertTrue(TodayPageView.offersSwitch(item("a", at: 0)))
+        XCTAssertEqual(TodayPageView.line(item("b", at: 0, on: "iphone")), "Records on iPhone")
+        XCTAssertTrue(TodayPageView.offersSwitch(item("b", at: 0, on: "iphone")))
+        XCTAssertEqual(TodayPageView.line(item("c", at: 0, on: "mac")), "Records on your Mac")
+        XCTAssertFalse(TodayPageView.offersSwitch(item("c", at: 0, on: "mac")))
+        XCTAssertEqual(TodayPageView.line(item("d", at: 0, on: "iphone", record: false)), "Not recording")
+        var missed = item("e", at: 0, on: "iphone", state: "missed")
+        XCTAssertEqual(TodayPageView.line(missed), "Missed")
+        missed.reason = "You were recording"
+        XCTAssertEqual(TodayPageView.line(missed), "Missed: You were recording")
+        XCTAssertFalse(TodayPageView.offersSwitch(missed))
+        XCTAssertEqual(TodayPageView.line(item("f", at: 0, state: "recorded")), "Recorded on Apple Watch")
     }
 
     func testTodayNotificationsAreForMeetingsOnTheWatchNotYetStarted() {

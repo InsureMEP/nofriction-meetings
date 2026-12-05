@@ -115,6 +115,23 @@ final class TodayStoreTests: XCTestCase {
         XCTAssertEqual(store.item(id)?.why, "picked")
     }
 
+    /// A-5: a plan made while quiet hours have Always on stopped rides on their end reminder.
+    func testAPlanMergedIntoTheQuietHoursReminderPostsNothingOfItsOwn() throws {
+        let store = makeStore()
+        var posted: [String] = []
+        store.env.notify = { title, _ in posted.append(title) }
+        try store.setEnabled(true, noticeAccepted: true)
+        XCTAssertTrue(posted.isEmpty, "turned on in the app: no notice")
+        var merged: [String] = []
+        store.mergePlanNotice = { merged.append($0); return true }
+        store.plan(notify: true)
+        XCTAssertEqual(merged, ["Today: 2 meetings, 1 will record"])
+        XCTAssertTrue(posted.isEmpty, "one notification: the reminder carries it")
+        store.mergePlanNotice = { _ in false }
+        store.plan(notify: true)
+        XCTAssertEqual(posted, ["Today: 2 meetings, 1 will record"], "nothing pending: its own")
+    }
+
     func testRulesAreValidatedAndApplied() throws {
         let store = makeStore()
         try store.setEnabled(true, noticeAccepted: true)
@@ -146,6 +163,7 @@ final class TodaySchedulerTests: XCTestCase {
     private var stops = 0
     private var scheduled: [UNNotificationRequest] = []
     private var notified: [String] = []
+    private var reminded: [String] = []
     private var startResult: Result<UUID, RecordingSession.StartFailure> = .success(UUID())
 
     override func setUp() async throws {
@@ -178,7 +196,8 @@ final class TodaySchedulerTests: XCTestCase {
             },
             stop: { [unowned self] in self.stops += 1 },
             schedule: { [unowned self] in self.scheduled = $0 },
-            notify: { [unowned self] _, title, _ in self.notified.append(title) }))
+            notify: { [unowned self] _, title, _ in self.notified.append(title) },
+            remind: { [unowned self] in self.reminded.append($0) }))
         try store.setEnabled(true, noticeAccepted: true)
         return (store, scheduler)
     }
@@ -300,6 +319,20 @@ final class TodaySchedulerTests: XCTestCase {
         now = TodayStoreTests.date("2026-12-03T17:29:30Z")
         await scheduler.notificationTapped(itemID: id)
         XCTAssertEqual(started, [id])
+        // A-5: the tap's notification already asked; no "Recording Standup" follows, the app says it
+        XCTAssertFalse(notified.contains("Recording Standup"))
+        XCTAssertTrue(notified.isEmpty)
+        XCTAssertEqual(reminded, ["Tell people you're recording."])
+    }
+
+    func testTheStartNotificationSaysToTellPeople() async throws {
+        let (store, scheduler) = try make()
+        await scheduler.replanNotifications()
+        XCTAssertEqual(scheduled.first?.content.body, "Tap to record it. Tell people you're recording.")
+        try store.setItem(try XCTUnwrap(store.items.first?.id), .init(screens: .ask))
+        await scheduler.replanNotifications()
+        XCTAssertEqual(scheduled.first?.content.body,
+                       "Tap to record it. Tell people you're recording. Capture screen is on the Record screen.")
     }
 }
 

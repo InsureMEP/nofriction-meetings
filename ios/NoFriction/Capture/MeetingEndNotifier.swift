@@ -14,6 +14,8 @@ final class MeetingEndNotifier: NSObject, UNUserNotificationCenterDelegate {
     nonisolated static let keepAction = "MEETING_END_KEEP"
     nonisolated static let stopAction = "MEETING_END_STOP"
     nonisolated static let requestID = "meeting-end"
+    /// Copy recording notice on Today's start and "Recording …" notifications (E7, A-13)
+    nonisolated static let copyNoticeAction = "copy-notice"
 
     weak var session: RecordingSession?
     private var center: UNUserNotificationCenter { .current() }
@@ -24,8 +26,11 @@ final class MeetingEndNotifier: NSObject, UNUserNotificationCenterDelegate {
         let keep = UNNotificationAction(identifier: Self.keepAction, title: "Keep recording", options: [])
         let stop = UNNotificationAction(identifier: Self.stopAction, title: "Stop now", options: [.destructive])
         let category = UNNotificationCategory(identifier: Self.category, actions: [keep, stop], intentIdentifiers: [], options: [])
+        let copy = UNNotificationAction(identifier: Self.copyNoticeAction, title: "Copy recording notice", options: [.foreground])
+        let todayStart = UNNotificationCategory(identifier: TodayScheduler.category, actions: [copy], intentIdentifiers: [], options: [])
+        let todayRecording = UNNotificationCategory(identifier: TodayScheduler.startedCategory, actions: [copy], intentIdentifiers: [], options: [])
         // Timed recording's "5 minutes left" (+15 min / No limit) shares this delegate
-        center.setNotificationCategories([category, TimeLimitNotifier.notificationCategory])
+        center.setNotificationCategories([category, TimeLimitNotifier.notificationCategory, todayStart, todayRecording])
     }
 
     /// Ask once, at the first recording with auto-stop on — the moment the
@@ -69,12 +74,22 @@ final class MeetingEndNotifier: NSObject, UNUserNotificationCenterDelegate {
             }
             return
         }
-        // Today (docs/AUTO_RECORDING.md §7.3): "<title> is starting": the tap records it, no sheet
+        // Today (docs/AUTO_RECORDING.md §7.3): "<title> is starting": the tap records it, no sheet;
+        // Copy recording notice does the same and puts the notice on the clipboard
         if response.notification.request.content.categoryIdentifier == TodayScheduler.category {
             let id = response.notification.request.content.userInfo[TodayScheduler.itemKey] as? String
             await MainActor.run {
+                if action == Self.copyNoticeAction { UIPasteboard.general.string = RecordingNoticeText.current }
                 AppRouter.shared.tab = .now
                 AppRouter.shared.todayStartRequested = id
+            }
+            return
+        }
+        // "Recording <title>": Copy recording notice copies it; either opens the Record tab
+        if response.notification.request.content.categoryIdentifier == TodayScheduler.startedCategory {
+            await MainActor.run {
+                if action == Self.copyNoticeAction { UIPasteboard.general.string = RecordingNoticeText.current }
+                AppRouter.shared.tab = .now
             }
             return
         }

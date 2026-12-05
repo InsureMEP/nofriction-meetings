@@ -39,6 +39,8 @@ final class TodayScheduler {
         /// Replace the pending Today notifications with these
         var schedule: @MainActor ([UNNotificationRequest]) async -> Void
         var notify: @MainActor (_ id: String, _ title: String, _ body: String) -> Void
+        /// A tap started it: the app is in front, so the reminder shows in it, not as a second notification
+        var remind: @MainActor (_ text: String) -> Void = { _ in }
         var tickInterval: Duration = .seconds(15)
         /// Settings → Quiet hours ("off" or "HH:MM-HH:MM")
         var quietHours: @MainActor () -> String = {
@@ -117,12 +119,18 @@ final class TodayScheduler {
     }
 
     /// A notification's tap, or a due check: start this item now (no sheet).
-    func start(_ id: String) async {
+    /// `fromTap`: the tap's notification already said to tell people, so
+    /// the reminder shows in the app and no "Recording …" notification follows (A-5).
+    func start(_ id: String, fromTap: Bool = false) async {
         guard let item = store.beginStart(id) else { return }
         switch await env.start(item) {
         case .success(let meetingID):
             store.started(id, meetingID: meetingID)
-            env.notify("today-started", "Recording \(item.title)", "Tell people you're recording. Tap to open noFriction.")
+            if fromTap {
+                env.remind("Tell people you're recording.")
+            } else {
+                env.notify("today-started", "Recording \(item.title)", "Tell people you're recording. Tap to open noFriction.")
+            }
         case .failure(let failure):
             let reason: TodayPlan.MissReason = switch failure {
             case .microphone: .mic
@@ -139,7 +147,7 @@ final class TodayScheduler {
         guard let item = store.item(itemID), item.itemState == .planned else { return }
         if case .owner = env.active() { return }
         if case .today = env.active() { await env.stop() }
-        await start(itemID)
+        await start(itemID, fromTap: true)
     }
 
     // MARK: When it checks
@@ -183,7 +191,7 @@ final class TodayScheduler {
         await env.schedule(requests)
     }
 
-    /// "<title> is starting" / "Tap to record it." at start − 1 min, for the
+    /// "<title> is starting" / "Tap to record it. Tell people you're recording." at start − 1 min, for the
     /// planned items this device records, soonest first, at most 30.
     nonisolated static func requests(_ items: [TodayPlan.Item], now: Date, calendar: Calendar = .current) -> [UNNotificationRequest] {
         items
@@ -194,7 +202,7 @@ final class TodayScheduler {
             .map { item in
                 let content = UNMutableNotificationContent()
                 content.title = "\(item.title) is starting"
-                content.body = item.screens == .ask ? "Tap to record it. Capture screen is on the Record screen." : "Tap to record it."
+                content.body = Self.startBody(item)
                 content.categoryIdentifier = category
                 content.userInfo = [itemKey: item.id]
                 content.sound = .default
@@ -204,6 +212,12 @@ final class TodayScheduler {
                 return UNNotificationRequest(identifier: idPrefix + item.id, content: content,
                                              trigger: UNCalendarNotificationTrigger(dateMatching: parts, repeats: false))
             }
+    }
+
+    /// What a start notification says: the tap records, and to tell people (A-13)
+    nonisolated static func startBody(_ item: TodayPlan.Item) -> String {
+        let body = "Tap to record it. Tell people you're recording."
+        return item.screens == .ask ? body + " Capture screen is on the Record screen." : body
     }
 
     /// Live: all Today start notifications removed, these added.

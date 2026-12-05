@@ -19,6 +19,8 @@ struct RecordingActivityAttributes: ActivityAttributes {
         var marks: Int
         /// A Today item with Screens "Ask me": the activity offers Capture screen
         var offersScreen: Bool = false
+        /// Always on: when the conversation being written down started (its minutes show); nil between conversations
+        var conversationStartedAt: Date? = nil
     }
 
     /// `meeting` | `class` | `personal` | `always_on`

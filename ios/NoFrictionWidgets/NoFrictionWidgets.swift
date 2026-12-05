@@ -22,7 +22,7 @@ private enum Look {
     static let recording = Color(red: 0.94, green: 0.27, blue: 0.27)
 }
 
-/// Lock Screen and Dynamic Island: "Recording · Meeting · 12:04" or "Always on · listening".
+/// Lock Screen and Dynamic Island: "Recording · Meeting · 12:04" or "Listening" (Always on, with the conversation's minutes).
 struct RecordingActivityWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: RecordingActivityAttributes.self) { context in
@@ -77,7 +77,7 @@ private struct LockScreenView: View {
     }
 
     private var headline: String {
-        if attributes.isAlwaysOn { return "Always on · listening" }
+        if attributes.isAlwaysOn { return "Listening" }
         return state.paused ? "Paused · \(attributes.label)" : "Recording · \(attributes.label)"
     }
 }
@@ -87,7 +87,13 @@ private struct Elapsed: View {
     let alwaysOn: Bool
 
     var body: some View {
-        if state.paused {
+        if alwaysOn {
+            // Always on: the conversation being written down, else nothing (E4)
+            if let since = state.conversationStartedAt {
+                Text(timerInterval: since...Date.distantFuture, countsDown: false)
+                    .multilineTextAlignment(.trailing)
+            }
+        } else if state.paused {
             Text("Paused")
         } else {
             Text(timerInterval: state.startedAt...Date.distantFuture, countsDown: false)
@@ -103,8 +109,11 @@ private struct ActivityButtons: View {
     var body: some View {
         HStack(spacing: 10) {
             if attributes.isAlwaysOn {
+                Button(intent: MarkMomentIntent()) {
+                    Label(state.marks > 0 ? "★ \(state.marks)" : "Mark", systemImage: "star")
+                }
                 Button(intent: TurnOffAlwaysOnIntent()) {
-                    Label("Turn off", systemImage: "ear.trianglebadge.exclamationmark")
+                    Label("Turn off", systemImage: "ear.slash")
                 }
             } else {
                 Button(intent: MarkMomentIntent()) {

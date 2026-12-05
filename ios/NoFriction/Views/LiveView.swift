@@ -19,6 +19,7 @@ struct LiveView: View {
     // v2 (docs/design/FADELL_V2.md): Up next, the note line, starts from outside the app
     @Environment(AppRouter.self) private var router
     @Environment(TodayStore.self) private var today
+    @Environment(AlwaysOnController.self) private var alwaysOn
     @Environment(\.modelContext) private var context
     /// Copy recording notice: a moment of "Copied"
     @State private var noticeCopied = false
@@ -322,7 +323,12 @@ struct LiveView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
-                Text(session.meeting?.title ?? "Ready")
+                if session.meeting == nil, alwaysOn.isListening {
+                    // Always on has the microphone on: the screen says so (A-1)
+                    Circle().fill(Theme.recording).frame(width: 8, height: 8)
+                        .accessibilityHidden(true)
+                }
+                Text(session.meeting?.title ?? (alwaysOn.isListening ? "Always on is listening" : "Ready"))
                     .font(.title2.weight(.semibold))
                     .lineLimit(2)
                 Spacer()

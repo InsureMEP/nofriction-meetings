@@ -1,6 +1,5 @@
 import SwiftData
 import SwiftUI
-import UserNotifications
 
 /// Today on the Record tab and in Settings (docs/AUTO_RECORDING.md §5.2,
 /// §7): the day's meetings, each with its Record switch and why it is what
@@ -15,7 +14,7 @@ enum TodayLabels {
         case .declined: "You declined"
         case .recordedBefore: "Recorded before"
         case .callLink: "Has a call link"
-        case .picked: "You picked"
+        case .picked: "You picked it"
         case .none: nil
         }
     }
@@ -25,7 +24,7 @@ enum TodayLabels {
         case .planned: nil
         case .recording: "Recording now"
         case .recorded: recorded(item)
-        case .missed: "Missed · " + (item.reason.flatMap(TodayPlan.MissReason.init(rawValue:))?.label ?? "Not recorded")
+        case .missed: "Missed: " + (item.reason.flatMap(TodayPlan.MissReason.init(rawValue:))?.label ?? "Not recorded")
         case .canceled: "Canceled"
         }
     }
@@ -35,7 +34,7 @@ enum TodayLabels {
         if let on = TodayPlan.RecordOn(rawValue: item.recordOn), on != TodayStore.device {
             return "Recorded on \(device(on).lowercasedFirst)"
         }
-        return item.meetingID == nil ? "Recorded" : "Recorded · open it in Recordings"
+        return "Recorded"
     }
     static func time(_ item: PlanItem) -> String {
         "\(item.startAt.formatted(date: .omitted, time: .shortened)) – \(item.endAt.formatted(date: .omitted, time: .shortened))"
@@ -62,10 +61,14 @@ private extension String {
     /// "Your Mac" → "your Mac" in the middle of a sentence; "iPhone" stays
     var lowercasedFirst: String { hasPrefix("Your ") ? "your " + dropFirst(5) : self }
 }
-/// The Record tab's Today card: the next meetings, each with Record.
+/// The Record tab's Today card: the next meetings, each with Record. While
+/// Today is off and the calendar can be read: one line offering it (A-2).
 struct TodayCard: View {
     @Environment(TodayStore.self) private var today
     @State private var showList = false
+    @State private var showNotice = false
+    @State private var error: String?
+    @AppStorage("todayOfferDismissed") private var offerDismissed = false
 
     var body: some View {
         if today.isEnabled {
@@ -73,7 +76,7 @@ struct TodayCard: View {
                 HStack {
                     Label("Today", systemImage: "calendar.badge.clock").font(.headline)
                     Spacer()
-                    Button("All") { showList = true }
+                    Button("All \(today.visibleItems.count)") { showList = true }
                         .font(.subheadline)
                         .accessibilityIdentifier("today-all")
                 }
@@ -86,7 +89,7 @@ struct TodayCard: View {
                         .font(.subheadline)
                     }
                 } else if upcoming.isEmpty {
-                    Text(today.visibleItems.isEmpty ? "No meetings on your calendar today." : "Nothing else to record today.")
+                    Text(today.visibleItems.isEmpty ? "Nothing on your calendar today" : "Nothing else to record today.")
                         .font(.subheadline).foregroundStyle(.secondary)
                 } else {
                     ForEach(upcoming, id: \.id) { item in
@@ -102,6 +105,39 @@ struct TodayCard: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 8)
             .sheet(isPresented: $showList) { TodayListSheet() }
+        } else if !offerDismissed && CalendarService.shared.isAuthorized {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Record your meetings by themselves?").font(.subheadline)
+                HStack(spacing: 20) {
+                    Button("Plan today") {
+                        if today.noticeAccepted { accept() } else { showNotice = true }
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .accessibilityIdentifier("today-offer")
+                    Button("Not now") { offerDismissed = true }
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("today-offer-not-now")
+                }
+                if let error { Text(error).font(.caption).foregroundStyle(Theme.recording) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
+            .padding(.horizontal, 16)
+            .padding(.bottom, 8)
+            .sheet(isPresented: $showNotice) { TodayNoticeSheet { accept() } }
+        }
+    }
+
+    private func accept() {
+        Task {
+            do {
+                try await TodayStore.acceptNotice(today)
+                error = nil
+            } catch {
+                self.error = error.localizedDescription
+            }
         }
     }
 
@@ -170,7 +206,7 @@ struct TodayListSheet: View {
                     Text("+\(today.more) more in your calendar").font(.caption).foregroundStyle(.secondary)
                 }
                 if today.items.isEmpty && today.problem == nil {
-                    Text("No meetings on your calendar today.").foregroundStyle(.secondary)
+                    Text("Nothing on your calendar today").foregroundStyle(.secondary)
                 }
             }
             .scrollContentBackground(.hidden)
@@ -336,13 +372,13 @@ struct TodayRulesView: View {
 
 /// The Today notice (§5.6), once per device, before Plan today from my calendar.
 struct TodayNoticeSheet: View {
-    static let text = "noFriction will start recording the meetings you pick, by itself, when they start. In California and some other places everyone in a conversation has to agree to be recorded. Tell people you're recording; noFriction reminds you every time it starts."
+    static let text = "noFriction records the meetings you pick by itself while the app is open or Always on is listening, and otherwise asks for one tap when they start. In California and some other places everyone in a conversation has to agree to be recorded. Tell people you're recording; noFriction reminds you every time it starts."
     let onContinue: () -> Void
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NoticeSheetBody(icon: "calendar.badge.clock", title: "Today", text: Self.text,
-                        detail: "When the app isn't open, a notification asks for one tap to start. Notifications are asked for next.",
+                        detail: "Notifications are asked for next.",
                         onContinue: onContinue)
     }
 }
@@ -478,14 +514,12 @@ struct TodaySettingsSection: View {
 
     /// The notice's Continue: calendar access if never asked, notifications in context, then on.
     private func acceptToday() async {
-        if !CalendarService.shared.isAuthorized && !CalendarService.shared.isDenied {
-            _ = await CalendarService.shared.requestAccess()
+        do {
+            try await TodayStore.acceptNotice(today)
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
         }
-        let center = UNUserNotificationCenter.current()
-        if await center.notificationSettings().authorizationStatus == .notDetermined {
-            _ = try? await center.requestAuthorization(options: [.alert, .sound])
-        }
-        setToday(true, accepted: true)
     }
 
     private func turnOnAlwaysOn(accepted: Bool) {

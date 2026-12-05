@@ -461,7 +461,8 @@ struct WatchRecordingMetadata: Codable, Equatable, Sendable {
 
 /// One of today's meetings as the watch sees it (§8.5): what the iPhone
 /// sends in `todayPlan`. Times, a title cut to 80 characters, which device
-/// records it, whether it is ticked and where it is. Today only.
+/// records it, whether it is ticked and where it is, and for a missed one
+/// why (an optional 8th field: older watches read 7, older iPhones send 7). Today only.
 struct WatchTodayItem: Equatable, Sendable, Identifiable {
     var id: String
     var title: String
@@ -472,6 +473,8 @@ struct WatchTodayItem: Equatable, Sendable, Identifiable {
     var record: Bool
     /// `planned` | `recording` | `recorded` | `missed` | `canceled`
     var state: String
+    /// Why it was missed, in the iPhone's words ("You were recording"); missed only, ≤ 80 characters
+    var reason: String? = nil
 
     static let recordOnValues: Set<String> = ["iphone", "watch", "mac"]
 
@@ -480,7 +483,9 @@ struct WatchTodayItem: Equatable, Sendable, Identifiable {
     /// The context form: an array per item, at most 40, titles cut.
     static func context(_ items: [WatchTodayItem]) -> [[Any]] {
         items.prefix(WatchTransfer.maxTodayItems).map {
-            [$0.id, String($0.title.prefix(WatchTransfer.maxTodayTitle)), $0.start, $0.end, $0.recordOn, $0.record, $0.state]
+            var row: [Any] = [$0.id, String($0.title.prefix(WatchTransfer.maxTodayTitle)), $0.start, $0.end, $0.recordOn, $0.record, $0.state]
+            if $0.state == "missed", let reason = $0.reason, !reason.isEmpty { row.append(String(reason.prefix(WatchTransfer.maxTodayTitle))) }
+            return row
         }
     }
 
@@ -498,8 +503,9 @@ struct WatchTodayItem: Equatable, Sendable, Identifiable {
                   let recordOn = row[4] as? String, recordOnValues.contains(recordOn),
                   let record = row[5] as? Bool,
                   let state = row[6] as? String else { continue }
+            let reason = row.count >= 8 && state == "missed" ? (row[7] as? String).map { String($0.prefix(WatchTransfer.maxTodayTitle)) } : nil
             out.append(WatchTodayItem(id: id, title: String(title.prefix(WatchTransfer.maxTodayTitle)), start: start, end: end,
-                                      recordOn: recordOn, record: record, state: state))
+                                      recordOn: recordOn, record: record, state: state, reason: reason?.isEmpty == false ? reason : nil))
             if out.count == WatchTransfer.maxTodayItems { break }
         }
         return out.sorted { ($0.start, $0.id) < ($1.start, $1.id) }

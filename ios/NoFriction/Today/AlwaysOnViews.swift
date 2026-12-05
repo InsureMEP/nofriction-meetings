@@ -2,87 +2,155 @@ import SwiftData
 import SwiftUI
 
 /// Always on on the Record tab (docs/AUTO_RECORDING.md §5.5, §7.5): the
-/// button, "Listening" with the level and the conversation's live lines,
-/// Type a note, Turn off, why it stopped, and Your day.
+/// switch, "Listening" with the level and the conversation's live lines,
+/// Type a note, Turn off, why it stopped, the watch's state, and Your day
+/// once today has a conversation (E3, amended 2b).
 struct AlwaysOnCard: View {
     @Environment(AlwaysOnController.self) private var alwaysOn
     @Environment(\.modelContext) private var context
     @AppStorage(AlwaysOnController.Keys.listenOn) private var listenOn = "iphone"
+    @AppStorage("alwaysOnOfferDismissed") private var offerDismissed = false
+    @AppStorage(WatchListeningLine.sinceKey) private var watchSince = 0.0
+    @AppStorage(WatchListeningLine.lastEndKey) private var watchLastEnd = 0.0
+    @AppStorage(WatchListeningLine.finalKey) private var watchFinal = false
     @State private var showNotice = false
     @State private var showYourDay = false
     @State private var note = ""
     @State private var error: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Label("Always on", systemImage: alwaysOn.isListening ? "ear.fill" : "ear").font(.headline)
-                Spacer()
-                Button("Your day") { showYourDay = true }
-                    .font(.subheadline)
-                    .accessibilityIdentifier("your-day")
+        // Off and dismissed: nothing; a stop (a call, battery) always shows
+        if !(alwaysOn.status == .off && offerDismissed && error == nil) {
+            VStack(alignment: .leading, spacing: 10) {
+                switch alwaysOn.status {
+                case .off, .stopped:
+                    offRows
+                default:
+                    HStack {
+                        Label("Always on", systemImage: alwaysOn.isListening ? "ear.fill" : "ear").font(.headline)
+                        Spacer()
+                        yourDayButton
+                    }
+                    onRows
+                }
+                if let error { Text(error).font(.caption).foregroundStyle(Theme.recording) }
             }
-            switch alwaysOn.status {
-            case .listening:
-                HStack(spacing: 8) {
-                    Circle().fill(Theme.recording).frame(width: 8, height: 8)
-                    Text(alwaysOn.conversationID == nil ? "Listening" : "Listening · a conversation is being written down")
-                        .font(.subheadline)
-                    Spacer()
-                    LevelBar(level: alwaysOn.level)
-                }
-                if let lines = liveLines, !lines.isEmpty {
-                    ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                        Text(line).font(.subheadline).foregroundStyle(.secondary).lineLimit(3)
-                    }
-                }
-                if !alwaysOn.partial.isEmpty {
-                    Text(alwaysOn.partial).font(.subheadline).foregroundStyle(.tertiary).lineLimit(2)
-                }
-                HStack {
-                    TextField("Type a note", text: $note)
-                        .textFieldStyle(.roundedBorder)
-                        .onSubmit(keepNote)
-                    Button("Turn off") { alwaysOn.turnOff() }
-                        .accessibilityIdentifier("always-on-off")
-                }
-            case .yielded:
-                Text("Paused while this recording runs. It carries on after.").font(.subheadline).foregroundStyle(.secondary)
-            case .starting:
-                Text("Starting…").font(.subheadline).foregroundStyle(.secondary)
-            case .off, .stopped:
-                if case .stopped(let reason) = alwaysOn.status {
-                    Text(reason.label).font(.subheadline).foregroundStyle(Theme.accent)
-                }
-                if AlwaysOnController.watchListeningAvailable {
-                    Picker("Listen on", selection: $listenOn) {
-                        Text(DeviceName.current).tag("iphone")
-                        Text("Apple Watch").tag("watch")
-                    }
-                    .pickerStyle(.segmented)
-                }
-                if AlwaysOnController.watchListeningAvailable && listenOn == "watch" {
-                    // The watch listens; this iPhone transcribes its parts as they arrive (§7.5, §8)
-                    Text("Turn it on on your Apple Watch: open noFriction and tap Always on. This iPhone writes down what it hears, a few minutes behind.")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                        .accessibilityIdentifier("always-on-watch-hint")
-                } else {
-                    Button {
-                        if alwaysOn.noticeAccepted { turnOn(accepted: false) } else { showNotice = true }
-                    } label: {
-                        Label("Turn on Always on", systemImage: "ear")
-                    }
-                    .accessibilityIdentifier("always-on-on")
-                }
-            }
-            if let error { Text(error).font(.caption).foregroundStyle(Theme.recording) }
+            .padding(14)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
+            .padding(.horizontal, 16)
+            .padding(.bottom, 8)
+            .sheet(isPresented: $showNotice) { AlwaysOnNoticeSheet { turnOn(accepted: true) } }
+            .sheet(isPresented: $showYourDay) { YourDaySheet() }
         }
-        .padding(14)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
-        .padding(.horizontal, 16)
-        .padding(.bottom, 8)
-        .sheet(isPresented: $showNotice) { AlwaysOnNoticeSheet { turnOn(accepted: true) } }
-        .sheet(isPresented: $showYourDay) { YourDaySheet() }
+    }
+
+    @ViewBuilder private var onRows: some View {
+        switch alwaysOn.status {
+        case .listening:
+            HStack(spacing: 8) {
+                Circle().fill(Theme.recording).frame(width: 8, height: 8)
+                Text("Listening")
+                    .font(.subheadline)
+                Spacer()
+                LevelBar(level: alwaysOn.level)
+            }
+            if let lines = liveLines, !lines.isEmpty {
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                    Text(line).font(.subheadline).foregroundStyle(.secondary).lineLimit(3)
+                }
+            }
+            if !alwaysOn.partial.isEmpty {
+                Text(alwaysOn.partial).font(.subheadline).foregroundStyle(.tertiary).lineLimit(2)
+            }
+            HStack {
+                TextField("Type a note", text: $note)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit(keepNote)
+                Button("Turn off") { alwaysOn.turnOff() }
+                    .accessibilityIdentifier("always-on-off")
+            }
+        case .yielded:
+            Text("Paused while a recording runs. Listens again after.").font(.subheadline).foregroundStyle(.secondary)
+        default:
+            Text("Starting…").font(.subheadline).foregroundStyle(.secondary)
+        }
+    }
+
+    /// Off or stopped: one row with the switch (or, listening on the watch,
+    /// the watch's state), one line, Listen on, Not now (A-16).
+    @ViewBuilder private var offRows: some View {
+        if case .stopped(let reason) = alwaysOn.status {
+            Text(reason.label).font(.subheadline).foregroundStyle(Theme.accent)
+        }
+        let onWatch = AlwaysOnController.watchListeningAvailable && listenOn == "watch"
+        if onWatch {
+            HStack {
+                Label("Always on", systemImage: "ear").font(.headline)
+                Spacer()
+                yourDayButton
+            }
+            // The watch listens; this iPhone transcribes its parts as they arrive (§7.5, §8)
+            TimelineView(.periodic(from: .now, by: 60)) { ctx in
+                Text(WatchListeningLine.text(since: watchSince > 0 ? Date(timeIntervalSince1970: watchSince) : nil,
+                                             lastEnd: watchLastEnd > 0 ? Date(timeIntervalSince1970: watchLastEnd) : nil,
+                                             final: watchFinal, now: ctx.date)
+                     ?? "Turn it on on your Apple Watch: open noFriction and tap Always on. This iPhone writes down what it hears, a few minutes behind.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+            .accessibilityIdentifier("always-on-watch-hint")
+        } else {
+            Toggle(isOn: Binding(get: { false }, set: { on in
+                guard on else { return }
+                if alwaysOn.noticeAccepted { turnOn(accepted: false) } else { showNotice = true }
+            })) {
+                Label("Always on", systemImage: "ear").font(.headline)
+            }
+            .accessibilityIdentifier("always-on-on")
+            Text("Write down every conversation on this \(DeviceName.current).")
+                .font(.subheadline).foregroundStyle(.secondary)
+        }
+        if AlwaysOnController.watchListeningAvailable {
+            Picker("Listen on", selection: $listenOn) {
+                Text(DeviceName.current).tag("iphone")
+                Text("Apple Watch").tag("watch")
+            }
+            .pickerStyle(.segmented)
+        }
+        let showsNotNow = alwaysOn.status == .off && !offerDismissed
+        if showsNotNow || (!onWatch && offersYourDay) {
+            HStack {
+                if showsNotNow {
+                    Button("Not now") { offerDismissed = true }
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("always-on-not-now")
+                }
+                Spacer()
+                if !onWatch { yourDayButton }
+            }
+        }
+    }
+
+    @ViewBuilder private var yourDayButton: some View {
+        if offersYourDay {
+            Button("Your day") { showYourDay = true }
+                .font(.subheadline)
+                .accessibilityIdentifier("your-day")
+        }
+    }
+
+    /// Your day only once today has an Always on conversation, or today's Your day exists (E3, 2b)
+    private var offersYourDay: Bool {
+        let now = Date.now
+        let day = TodayPlan.localDay(now)
+        let since = TodayPlan.dayBounds(of: now).start
+        let tag = Meeting.StartedBy.alwaysOn
+        var conversations = FetchDescriptor<Meeting>(predicate: #Predicate { $0.startedBy == tag && $0.startedAt >= since })
+        conversations.fetchLimit = 1
+        var notes = FetchDescriptor<DayNote>(predicate: #Predicate { $0.day == day })
+        notes.fetchLimit = 1
+        let today = (try? context.fetch(conversations)) ?? []
+        return YourDayOffer.today(meetings: today, now: now) || !((try? context.fetch(notes)) ?? []).isEmpty
     }
 
     /// The open conversation's last lines
@@ -253,6 +321,59 @@ struct YourDayMakeButton: View {
                 self.error = (error as? LocalizedError)?.errorDescription.map { "Couldn't make Your day: \($0)" }
                     ?? "Couldn't make Your day: \(error.localizedDescription)"
             }
+        }
+    }
+}
+
+/// Where Make Your day is offered (E3, amended 2b): the Always on card only
+/// once today has a conversation; a day in Recordings only with 2 or more
+/// recordings or any Always on conversation. A Your day already made always shows.
+enum YourDayOffer {
+    static func today(meetings: [Meeting], now: Date, timeZone: TimeZone = .current) -> Bool {
+        let day = TodayPlan.localDay(now, timeZone: timeZone)
+        return meetings.contains { $0.isAlwaysOn && TodayPlan.localDay($0.startedAt, timeZone: timeZone) == day }
+    }
+    static func day(_ meetings: [Meeting]) -> Bool {
+        meetings.count >= 2 || meetings.contains(where: \.isAlwaysOn)
+    }
+}
+
+/// The Always on card with Apple Watch chosen (A-14): what the watch's
+/// Always on parts said last. Ids and times only, never text.
+enum WatchListeningLine {
+    static let sessionKey = "watchAlwaysOnSession"
+    static let sinceKey = "watchAlwaysOnSince"
+    static let lastEndKey = "watchAlwaysOnLastEnd"
+    static let finalKey = "watchAlwaysOnFinal"
+    /// A part covers 5 minutes and arrives a little after: longer than this
+    /// since the last one ended and the watch isn't known to listen
+    static let freshFor: TimeInterval = 11 * 60
+
+    /// "Apple Watch: listening since 9:14 AM", "Apple Watch: off since
+    /// 10:02 AM", or nil (nothing known: the card shows how to turn it on).
+    static func text(since: Date?, lastEnd: Date?, final: Bool, now: Date,
+                     locale: Locale = .current, timeZone: TimeZone = .current) -> String? {
+        guard let lastEnd else { return nil }
+        let time = { (d: Date) in d.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: locale, timeZone: timeZone)) }
+        if final { return "Apple Watch: off since \(time(lastEnd))" }
+        guard let since, now.timeIntervalSince(lastEnd) < freshFor else { return nil }
+        return "Apple Watch: listening since \(time(since))"
+    }
+
+    /// An Always on part from the watch was stored: its session, when the
+    /// session started, where the latest part ends, and whether it was the last.
+    static func record(session: UUID, startedAt: Date, endedAt: Date, final: Bool, defaults: UserDefaults = .standard) {
+        let id = session.uuidString
+        if defaults.string(forKey: sessionKey) == id {
+            let since = defaults.double(forKey: sinceKey)
+            defaults.set(since > 0 ? min(since, startedAt.timeIntervalSince1970) : startedAt.timeIntervalSince1970, forKey: sinceKey)
+            defaults.set(max(defaults.double(forKey: lastEndKey), endedAt.timeIntervalSince1970), forKey: lastEndKey)
+            defaults.set(final || defaults.bool(forKey: finalKey), forKey: finalKey)
+        } else {
+            defaults.set(id, forKey: sessionKey)
+            defaults.set(startedAt.timeIntervalSince1970, forKey: sinceKey)
+            defaults.set(endedAt.timeIntervalSince1970, forKey: lastEndKey)
+            defaults.set(final, forKey: finalKey)
         }
     }
 }

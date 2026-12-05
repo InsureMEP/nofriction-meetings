@@ -58,8 +58,13 @@ final class RecordingIntentHandler: RecordingIntentHandling {
         }
     }
 
+    /// ★: the recording's moment, else (Always on) the open conversation's, opening one if none is
     func mark() {
-        if session.addMarker() != nil { RecordingActivityCenter.shared.marked() }
+        if session.isActive {
+            if session.addMarker() != nil { RecordingActivityCenter.shared.marked() }
+        } else if alwaysOn.addMark() != nil {
+            RecordingActivityCenter.shared.marked()
+        }
     }
 
     func togglePause() { session.togglePause() }

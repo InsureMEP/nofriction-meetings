@@ -1024,14 +1024,15 @@ struct TodayPageView: View {
                     Text(item.title)
                         .font(.headline)
                         .lineLimit(2)
-                    if item.state == "planned" {
+                    if let line = Self.line(item) {
+                        Text(line)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    if Self.offersSwitch(item) {
                         Toggle("On Apple Watch", isOn: Binding(get: { item.onWatch }, set: { model.setOnWatch(item, $0) }))
                             .font(.footnote)
                             .accessibilityIdentifier("watch-today-switch")
-                    } else {
-                        Text(Self.stateText(item))
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
                     }
                 }
                 .accessibilityElement(children: .contain)
@@ -1040,11 +1041,28 @@ struct TodayPageView: View {
         .navigationTitle("Today")
     }
 
+    /// The line under the title (A-9): where a planned meeting records, or
+    /// what happened to it. nil: the switch says it (ticked, on the watch).
+    static func line(_ item: WatchTodayItem) -> String? {
+        guard item.state == "planned" else { return stateText(item) }
+        guard item.record else { return "Not recording" }
+        switch item.recordOn {
+        case "watch": return nil
+        case "mac": return "Records on your Mac"
+        default: return "Records on iPhone"
+        }
+    }
+
+    /// The On Apple Watch switch: a planned meeting the iPhone or the watch records
+    static func offersSwitch(_ item: WatchTodayItem) -> Bool {
+        item.state == "planned" && item.recordOn != "mac"
+    }
+
     static func stateText(_ item: WatchTodayItem) -> String {
         switch item.state {
         case "recording": item.onWatch ? "Recording on Apple Watch" : "Recording on iPhone"
         case "recorded": item.onWatch ? "Recorded on Apple Watch" : "Recorded"
-        case "missed": "Missed"
+        case "missed": item.reason.map { "Missed: \($0)" } ?? "Missed"
         default: "Not recorded"
         }
     }

@@ -90,6 +90,9 @@ final class RecordingSession {
     func attach(_ context: ModelContext) { self.context = context }
 
     /// Elapsed recording time, excluding pauses.
+    /// A line on the Record screen ("Tell people you're recording." after a Today tap)
+    func showNotice(_ text: String) { notice = text }
+
     func elapsed(at now: Date = .now) -> TimeInterval {
         guard let startedAt else { return 0 }
         let pausedNow = pausedAt.map { now.timeIntervalSince($0) } ?? 0

@@ -72,10 +72,10 @@ struct ComplicationView: View {
         case .accessoryCorner:
             Image(systemName: on ? "ear.fill" : "ear")
                 .font(.title3)
-                .widgetLabel { Text(on ? "● On" : "Off") }
+                .widgetLabel { Text(word) }
                 .accessibilityLabel("Always on \(word)")
         case .accessoryInline:
-            Text(on ? "● Always on" : "Always on off")
+            Text(Image(systemName: on ? "circle.fill" : "circle")) + Text(on ? " Always on: On" : " Always on: Off")
         default:
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {

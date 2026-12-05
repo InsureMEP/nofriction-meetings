@@ -95,6 +95,8 @@ final class AlwaysOnController {
         static let keep = "alwaysOnKeep"
         /// "off" or "HH:MM-HH:MM"
         static let quietHours = "quietHours"
+        /// When the pending "Quiet hours are over" reminder fires (seconds since 1970)
+        static let quietOverAt = "alwaysOnQuietOverAt"
     }
 
     /// Every conversation's notebook (the Mac's `always_on::NOTEBOOK`)
@@ -111,6 +113,7 @@ final class AlwaysOnController {
     /// A part nobody spoke in goes once it is this old (a late line may still need it)
     static let lateLineGrace: TimeInterval = 60
     nonisolated static let notificationCategory = "ALWAYS_ON"
+    nonisolated static let quietOverID = "always-on-quiet-over"
     nonisolated static let resumeAction = "resume"
     /// Listening on the watch (§8): a paired Apple Watch with the app
     static var watchListeningAvailable: Bool { PhoneWatchLink.shared.isPaired && PhoneWatchLink.shared.isWatchAppInstalled }
@@ -347,10 +350,21 @@ final class AlwaysOnController {
             onQuietHoursStarted?(env.now())
             env.notify("always-on-stopped", "Always on is off for quiet hours", "You'll get a reminder when they're over.", nil)
             if let end = QuietHours.nextEnd(quietHours, after: env.now(), timeZone: env.timeZone()) {
-                env.notify("always-on-quiet-over", "Quiet hours are over", "Tap to turn Always on back on.", end)
+                env.notify(Self.quietOverID, "Quiet hours are over", "Tap to turn Always on back on.", end)
+                env.defaults.set(end.timeIntervalSince1970, forKey: Keys.quietOverAt)
             }
         case .failed: env.notify("always-on-stopped", "Always on stopped", "Tap to turn it back on.", nil)
         }
+    }
+
+    /// The morning's plan notice (A-5): with "Quiet hours are over" still to
+    /// come, that reminder (same id, same moment) carries the plan's title
+    /// instead, and the plan posts nothing of its own. false: none pending.
+    func mergePlanNotice(title: String) -> Bool {
+        let at = env.defaults.double(forKey: Keys.quietOverAt)
+        guard at > 0, Date(timeIntervalSince1970: at) > env.now() else { return false }
+        env.notify(Self.quietOverID, title, "Tap to turn Always on back on.", Date(timeIntervalSince1970: at))
+        return true
     }
 
     // MARK: Recordings take the microphone
@@ -531,6 +545,26 @@ final class AlwaysOnController {
         return marker
     }
 
+    /// Mark (the Live Activity's button): ★ now in the open conversation,
+    /// starting one if none is open.
+    @discardableResult
+    func addMark() -> MomentMarker? {
+        guard status == .listening else { return nil }
+        let now = env.now()
+        if open == nil {
+            handle(clock.segment(at: now, kept: true, timeZone: env.timeZone()), restart: false, openingAt: partStarts.last?.start ?? 0)
+        }
+        guard let id = open?.meetingID, let meeting = fetch(id) else { return nil }
+        let marker = MomentMarker(at: now, kind: .default)
+        context.insert(marker)
+        marker.meeting = meeting
+        guard (try? context.save()) != nil else {
+            context.delete(marker)
+            return nil
+        }
+        return marker
+    }
+
     // MARK: The clock
 
     private func startTicking() {
@@ -588,6 +622,7 @@ final class AlwaysOnController {
         open = Conversation(meetingID: meeting.id, firstPart: first, lastPart: first, origin: origin)
         clock.setID(meeting.id.uuidString)
         conversationID = meeting.id
+        RecordingActivityCenter.shared.alwaysOnConversation(startedAt: started)
         writeParts(meeting)
         try? context.save()
     }
@@ -614,6 +649,7 @@ final class AlwaysOnController {
     private func finish(_ conversation: Conversation, endedAt: Date) {
         open = nil
         conversationID = nil
+        RecordingActivityCenter.shared.alwaysOnConversation(startedAt: nil)
         guard let meeting = fetch(conversation.meetingID) else { return }
         meeting.endedAt = endedAt
         if meeting.calendarEventID == nil, CalendarService.shared.isAuthorized {
@@ -677,6 +713,7 @@ final class AlwaysOnController {
         guard let conversation = open, conversation.meetingID == id else { return }
         open = nil
         conversationID = nil
+        RecordingActivityCenter.shared.alwaysOnConversation(startedAt: nil)
         clock.forget(id.uuidString)
         forgotAt = env.now()
         if current?.conversation?.id == id { current?.conversation = nil }

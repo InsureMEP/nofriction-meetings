@@ -61,6 +61,8 @@ struct NoFrictionApp: App {
         // Plan items and rules from the Mac (Today sync, E2)
         sync.afterSync = { [weak today] in today?.syncedChanges() }
         let scheduler = TodayScheduler(store: today, env: .live(session: session, alwaysOn: alwaysOn))
+        // A plan made in quiet hours rides on the "Quiet hours are over" reminder: one notification
+        today.mergePlanNotice = { [weak alwaysOn] title in alwaysOn?.mergePlanNotice(title: title) ?? false }
         session.alwaysOn = alwaysOn
         alwaysOn.recordingIsActive = { [weak session] in session?.isActive ?? false }
         session.afterStop = { [weak today] meeting in today?.recorded(meeting) }
@@ -97,7 +99,7 @@ struct NoFrictionApp: App {
         PhoneWatchLink.shared.todayItems = { [weak today] in
             (today?.visibleItems ?? []).map(\.value).filter { $0.recordOn != .mac }.map {
                 WatchTodayItem(id: $0.id, title: $0.title, start: $0.startAt, end: $0.endAt, recordOn: $0.recordOn.rawValue,
-                               record: $0.record, state: $0.state.rawValue)
+                               record: $0.record, state: $0.state.rawValue, reason: $0.reason?.label)
             }
         }
         PhoneWatchLink.shared.onTodayChange = { [weak today] id, on in
@@ -194,7 +196,8 @@ extension TodayScheduler.Env {
              },
              stop: { [weak session] in await session?.stop() },
              schedule: { await TodayScheduler.liveSchedule($0) },
-             notify: { id, title, body in TodayScheduler.postNow(id: id, title: title, body: body) })
+             notify: { id, title, body in TodayScheduler.postNow(id: id, title: title, body: body) },
+             remind: { [weak session] text in session?.showNotice(text) })
     }
 }
 

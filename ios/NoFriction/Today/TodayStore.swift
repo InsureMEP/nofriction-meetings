@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import SwiftData
+import UserNotifications
 
 /// Today on iPhone and iPad (docs/AUTO_RECORDING.md §5.1-5.4, §7.2): the
 /// day's plan in SwiftData. The only writer of `PlanItem` and `TodayRule`,
@@ -82,6 +83,9 @@ final class TodayStore {
     @ObservationIgnored var onChange: (() -> Void)?
     /// A plan was made for `day` (automatic Your day for the day before, §5.7)
     @ObservationIgnored var onPlanned: ((String) -> Void)?
+    /// The plan notice's title goes on Always on's pending "Quiet hours are
+    /// over" reminder instead (true: merged, post nothing; A-5)
+    @ObservationIgnored var mergePlanNotice: ((String) -> Bool)?
 
     init(context: ModelContext, env: Env = .live()) {
         self.context = context
@@ -110,6 +114,19 @@ final class TodayStore {
         } else {
             changed()
         }
+    }
+
+    /// The Today notice's Continue (Settings and the Record tab's offer):
+    /// calendar access if never asked, notifications in context, then on.
+    static func acceptNotice(_ store: TodayStore) async throws {
+        if !CalendarService.shared.isAuthorized && !CalendarService.shared.isDenied {
+            _ = await CalendarService.shared.requestAccess()
+        }
+        let center = UNUserNotificationCenter.current()
+        if await center.notificationSettings().authorizationStatus == .notDetermined {
+            _ = try? await center.requestAuthorization(options: [.alert, .sound])
+        }
+        try store.setEnabled(true, noticeAccepted: true)
     }
 
     // MARK: The plan
@@ -166,7 +183,8 @@ final class TodayStore {
         env.defaults.set(day, forKey: Keys.lastPlanDay)
         reload()
         onPlanned?(day)
-        if notify, let notice = TodayPlan.planNotice(items.map(\.value), device: Self.device) {
+        if notify, let notice = TodayPlan.planNotice(items.map(\.value), device: Self.device),
+           mergePlanNotice?(notice.title) != true {
             env.notify(notice.title, notice.body)
         }
         changed()

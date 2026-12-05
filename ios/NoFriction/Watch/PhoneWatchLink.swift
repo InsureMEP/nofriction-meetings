@@ -85,6 +85,11 @@ final class PhoneWatchLink: NSObject {
         } catch {
             return nil
         }
+        // The Always on card says whether the watch listens (ids and times only)
+        if metadata.isAlwaysOn {
+            WatchListeningLine.record(session: metadata.recordingID, startedAt: metadata.startedAt,
+                                      endedAt: metadata.endedAt, final: metadata.final)
+        }
         return WatchTransfer.partKey(metadata.recordingID, metadata.part)
     }
 
