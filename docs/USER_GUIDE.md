@@ -93,9 +93,11 @@ The usual **Record** button is still there for anything else (on the Mac:
 - **Remind me when something starts** (**Settings → Recording → Starting**,
   on): with the window closed or behind other apps, the same suggestion
   arrives as a notification. Click it to open the Record screen.
-- **Record by itself** (off): starts the recording instead of asking, and
-  posts a notification saying it did. Recording other people is your
-  decision, so this is something you turn on. A call that was already going
+- **Record usual notebooks and calls by itself** (off): starts the
+  recording instead of asking, and posts a notification saying it did,
+  with **Copy recording notice**. Recording other people is your decision,
+  so this is something you turn on. Calendar meetings are recorded by
+  [Today](#today-mac), not by this switch. A call that was already going
   when you pressed Stop doesn't start a new recording.
 
 **iPhone/iPad:**
@@ -125,30 +127,39 @@ anywhere.
 **Today** lists the day's meetings from your calendar on the Record screen,
 and the ones you leave on record by themselves.
 
-- **Turn it on**: **Settings → Recording → Starting → Plan today from my
-  calendar** (off until you turn it on). noFriction first tells you what
-  it will do; click **Continue**. If macOS never asked about your calendar,
-  it asks now.
+- **Turn it on**: **Plan today** on the Record screen ("Record your
+  meetings by themselves?", shown once noFriction can read your calendar;
+  **Not now** hides it on this Mac), or **Settings → Recording → Starting
+  → Plan today from my calendar** (off until you turn it on). noFriction
+  first tells you what it will do; click **Continue**. The same window
+  offers **Also open noFriction when I log in** (unticked). If macOS never
+  asked about your calendar, it asks now.
 - **When**: once a day, the first time noFriction opens or comes to the
   front, or after 4 AM when the Mac wakes. Opening the Record screen reads
   the calendar again, so a meeting added at noon shows up. With the window
-  away, a notification says "Today: 4 meetings, 3 will record".
+  away, a notification says "Today: 4 meetings, 3 will record". On the
+  card, the day reads like "4 meetings · 1 recording now · 1 to go".
 - **What comes on**: a meeting you recorded before (same series or title),
   a meeting with a call link, and a meeting a rule turns on. A meeting you
   declined, or one a **Never record** rule matches, stays off. Each one
   says why: **Recorded before**, **Has a call link**, **Your rule**, **You
   declined**, **You picked it**. A switch you set by hand always wins.
-- **Each meeting**: click its name for **Screens** (**None**, **Whole
-  screen** or **Meeting window**), **Type** and **Notebook**, and the
-  rules: **Always record this series**, **Never record this series**,
-  **Always record meetings with** a person on the invite, **Always record
-  meetings with a call link**. Rules are listed, and deleted, in
-  **Settings → Recording → Rules**, with the meeting apps found on this Mac
+- **Each meeting**: click its name (the arrow beside it opens and closes
+  it) for **Screens** (**None**, **Whole screen** or **Meeting window**),
+  **Type** and **Notebook**, and **Always record…**, a menu with **This
+  series**, **Meetings with** each person on the invite, **Meetings with a
+  call link** and **Never record this series**. After you pick one, the
+  meeting says so ("Always recorded from now on. Rules are in Settings →
+  Recording.") with **Undo** for 5 seconds. The menu isn't there for a
+  meeting with no series, people or call link. While Today is on, rules
+  are listed, and deleted, in **Settings → Recording → Rules**, with the
+  meeting apps found on this Mac
   (for example "Meeting apps on this Mac: Zoom, Microsoft Teams, Safari
   (for Google Meet)").
 - **Recording by itself**: a meeting that is on starts 1 minute before it
   begins, with a notification ("Recording Design review. Tell people
-  you're recording."). It records the microphone and the computer's audio,
+  you're recording.") whose **Copy recording notice** button puts the
+  notice on the clipboard. It records the microphone and the computer's audio,
   with no time limit, and stops when the call ends, the meeting window
   closes or the event is over; at the latest 30 minutes after the event's
   end you get the 30-second countdown. **Meeting window** finds the
@@ -169,9 +180,11 @@ and the ones you leave on record by themselves.
 **Always on** keeps the microphone on and writes down every conversation
 on this Mac as it's said, in the background.
 
-- **Turn it on**: the **Always on** card on the Record screen, **Settings
-  → Recording → Always on**, or **Always on** in the menu-bar icon's menu.
-  The first time, noFriction says what it does; click **Continue**. It
+- **Turn it on**: the **Always on** switch on the Record screen (under
+  Today; **Not now** hides that row on this Mac), **Settings → Recording →
+  Always on**, or **Always on** in the menu-bar icon's menu. The first
+  time, noFriction says what it does; click **Continue** (you can also
+  tick **Also open noFriction when I log in** there). It
   needs the speech model (the card offers the download) and the
   microphone. It stays on after you quit and reopen noFriction, until you
   turn it off.
@@ -181,10 +194,17 @@ on this Mac as it's said, in the background.
   last thing said, at midnight, or after 3 hours. Nothing is kept while
   nobody speaks. Only the microphone is recorded: no screens and no
   computer audio.
-- **The card**: **Listening** with a level meter (the microphone's level),
-  what's being said, **Type a note** (it goes into the current
-  conversation, and starts one if none is open), **Pause**, **Turn off**.
-  While paused it says why.
+- **The card**: a red dot and **Listening** with a level meter (the
+  microphone's level), what's being said, **Type a note** (it goes into
+  the current conversation, and starts one if none is open), **Pause for
+  1 hour**, **Turn off**. While paused it says why. The Record screen's
+  headline says "Always on is listening" (or "Always on is paused until
+  11:20 AM", or why it's paused) instead of "Ready when you are". While a
+  recording runs, the card says "Paused while a recording runs. Listens
+  again after."
+- **Pause for 1 hour** listens again by itself after an hour (unless
+  quiet hours, the battery or the disk say otherwise). **Resume** listens
+  again now.
 - **Pauses by itself**: while the Mac sleeps, on battery below 20% (it
   listens again at 25% or on power), during **Quiet hours** (**Settings →
   Recording → Quiet hours**, for example 9:00 PM to 7:00 AM), and with less
@@ -201,10 +221,15 @@ on this Mac as it's said, in the background.
   conversation, and each meeting, gets its notes by itself once nobody is
   talking. They wait while a conversation is being recorded, not while
   Always on only listens.
-- **Keep Always on for** (**Settings → Recording**): **Forever**, **1
-  year**, **90 days**, **30 days** or **7 days**. A shorter choice deletes
-  older Always on recordings, after a confirmation with the count (with
-  sync, your iPhone deletes them too). Meetings keep your Storage settings.
+- **Keep Always on for** (**Settings → Recording**, shown even while
+  Always on is off): **90 days if unused** (the default), **Forever**, **1
+  year**, **90 days**, **30 days** or **7 days**. **90 days if unused**
+  deletes Always on conversations older than 90 days that you never
+  opened, marked, typed a note into or used in a Your day; the ones you
+  used are kept. "Opened" counts on the device you opened it on. The
+  other choices delete every Always on recording older than that. A
+  choice is confirmed with the count (with sync, your iPhone deletes them
+  too). Meetings keep your Storage settings.
 - **The menu bar icon** is a red dot while anything records, Always on
   included.
 
@@ -213,14 +238,46 @@ on this Mac as it's said, in the background.
 **Make Your day** turns a day's recordings into one page of notes: what
 was decided, to-dos, follow-ups, people, and a line per conversation and
 meeting, each linking to its recording. It's at the top of the **Always
-on** notebook's page and on each day in Recordings; **Make again** makes it
-again. With **Make notes automatically** on, it's made by itself when the
+on** notebook's page and on each day in Recordings that has 2 or more
+recordings or an Always on conversation (a day that already has a Your
+day always shows it); **Make again** makes it again. With **Make notes automatically** on, it's made by itself when the
 next day's plan is made or when quiet hours start. If a recording of that
 day is deleted or struck, Your day is removed ("Your day was removed
 because a recording changed. Make again.").
 On iPhone and iPad, **Your day** is the first row of each day in
-Recordings, a section on the **Always on** notebook's page, and a button on
-the Always on card; each device makes its own.
+Recordings (on the same days as on the Mac), a section on the **Always
+on** notebook's page, and a button on the Always on card once today has a
+conversation; each device makes its own.
+
+### Today and Always on (iPhone, iPad and Apple Watch)
+
+- **Today**: with it off, the Record tab asks "Record your meetings by
+  themselves?" with **Plan today** and **Not now** (once noFriction can
+  read your calendar). An iPhone records a meeting you picked by itself
+  while noFriction is open or Always on is listening; otherwise a
+  notification at the start says "Tap to record it. Tell people you're
+  recording." Tapping it starts the recording without a second
+  notification, and the Record screen reminds you to tell people. The
+  notification's **Copy recording notice** button starts the recording
+  and copies the notice. **All 6** shows every meeting of the day.
+- **Always on**: off, it's one switch on the Record tab, "Write down
+  every conversation on this iPhone.", with **Not now** to hide it. While
+  it listens, the Record tab's headline says "Always on is listening" with
+  a red dot. With **Listen on: Apple Watch**, the card says "Apple Watch:
+  listening since 9:14 AM" or "Apple Watch: off since 10:02 AM".
+- **Live Activity**: under Always on, the Lock Screen says **Listening**
+  with the current conversation's minutes, and has **Mark** (marks the
+  conversation, starting one if none is open) and **Turn off**.
+- **Quiet hours**: Always on stops at their start. At their end one
+  notification says it's over; if the day's plan was made overnight, that
+  same notification carries it ("Today: 4 meetings, 3 will record").
+- **Keep Always on for**: the same choices as on the Mac, with **90 days
+  if unused** as the default.
+- **Apple Watch**: the **Today** page says, under each meeting, whether it
+  records on the watch (the **On Apple Watch** switch), "Records on
+  iPhone", "Records on your Mac", "Not recording", or "Missed:" with the
+  reason. The complication reads "Always on: On" or "Always on: Off"; tap
+  it to open noFriction on the watch.
 
 ### Copy recording notice and Open at login (Mac)
 
@@ -228,9 +285,10 @@ the Always on card; each device makes its own.
   icon's menu) puts "This meeting is recorded and transcribed with
   noFriction." on the clipboard for the meeting chat. Change the text in
   **Settings → Recording → Recording notice** (up to 280 characters).
-- **Open at login** (**Settings → General**) opens noFriction when you log
-  in, so Today and Always on run without you opening it. If macOS says it
-  needs your approval, **Open Login Items** takes you there.
+- **Open at login** (**Settings → Recording → Starting**, and offered,
+  unticked, when you turn on Today or Always on) opens noFriction when you
+  log in, so Today and Always on run without you opening it. If macOS says
+  it needs your approval, **Open Login Items** takes you there.
 
 ### Automatic stop
 
@@ -1141,7 +1199,7 @@ Full policy: [nofriction.io/privacy](https://nofriction.io/privacy).
 | "Pair again" | The Mac forgot this iPhone, or was reinstalled. Pair again from **Settings → Sync** on both. |
 | Can't reach a local server | Check the address and that the server is running. Plain `http://` only works for this device, your local network or Tailscale. On iPhone/iPad, allow Local Network access, and use the computer's network address, not `localhost`. |
 | It keeps offering to record something | **Not now** hides it until tomorrow. To stop the notifications: **Remind me when something starts** (Mac: **Settings → Recording**; iPhone/iPad: **Settings**). A notebook stops being offered when you haven't recorded it at that time for six weeks. |
-| A recording started by itself (Mac) | **Record by itself** is on: **Settings → Recording → Starting**. Or it was a meeting in **Today** (the recording says "Recorded by itself (Today)"): untick it on the Record screen, or turn off **Plan today from my calendar**. |
+| A recording started by itself (Mac) | **Record usual notebooks and calls by itself** is on: **Settings → Recording → Starting**. Or it was a meeting in **Today** (the recording says "Recorded by itself (Today)"): untick it on the Record screen, or turn off **Plan today from my calendar**. |
 | Today says "noFriction can't read your calendar" (Mac) | Allow Calendars: **Open System Settings** on the card, then Privacy & Security → Calendars → noFriction. |
 | Today says "Couldn't read your calendar. Try again" (Mac) | The calendar didn't answer in time. **Try again**; what was planned still records. |
 | A meeting says "Missed" (Mac) | The reason is beside it. "You were recording": your own recording was running. "<meeting> was recording": two meetings at once; the first keeps recording. "The Mac was asleep". "Microphone access is off": allow it in System Settings → Privacy & Security → Microphone. "Download the speech model": Settings → Transcription. "Couldn't start recording": try Record yourself. |
@@ -1152,7 +1210,8 @@ Full policy: [nofriction.io/privacy](https://nofriction.io/privacy).
 | Always on says "Microphone unavailable" or "Couldn't save" (Mac) | Click **Try again**. If it keeps happening, turn Always on off and on, or check another app isn't holding the microphone. |
 | "Couldn't make Your day" | The AI endpoint's message follows; **Try again**. "A recording changed while Your day was being made": **Make again**. |
 | "Couldn't copy" | The clipboard refused the text; click **Copy recording notice** again. |
-| Open at login doesn't stick (Mac) | Allow noFriction in **System Settings → General → Login Items** (**Open Login Items** in Settings → General). |
+| Open at login doesn't stick (Mac) | Allow noFriction in **System Settings → General → Login Items** (**Open Login Items** in Settings → Recording → Starting). |
+| Old Always on conversations disappeared | **Keep Always on for** is **90 days if unused** unless you chose otherwise: conversations older than 90 days that you never opened, marked, typed into or used in Your day are deleted. Choose **Forever** in Settings → Recording to keep them all. |
 | ⌃⌥⌘N, ⌃⌥⌘M or ⌃⌥⌘A does nothing (Mac) | Another app is using that key. Use **Type a Note**, **Mark** or **Ask About This Recording** in the menu-bar icon's menu, or quit the other app and reopen noFriction. |
 | Notes cover only part of a long recording | Notes made by an earlier version read only the start. Open the recording → **Notes** → **Make again**. |
 | Recording stopped by itself | That's the time limit you chose or automatic stop; see [What is it, how long, and notebook](#what-is-it-how-long-and-notebook) and [Automatic stop](#automatic-stop). |

@@ -60,12 +60,12 @@ The full briefs he answered are in
 | D7 | Screens | **A.** Per meeting: None / Whole screen / Meeting window. Default **Meeting window** when the event has a call link, else **None**. **Screenshots only, no screen video** |
 | D8 | Mac Always on | **A.** Microphone only, live Whisper, split into Personal recordings after 10 minutes with nobody talking (and at midnight); a recording takes over and Always on resumes after; keeps going with the screen locked; stops when the Mac sleeps and resumes on wake; pauses on battery below 20% |
 | D9 | Watch Always on | **A.** Rolling 5-minute parts sent while recording; the iPhone transcribes each as it arrives. **A hardware spike comes first** (§13.1) |
-| D10 | iPhone/iPad Always on, retention | **A.** Included. Always on audio is kept 7 days, then only the transcript. Transcripts are kept **forever** by default, with a **Keep Always on for** setting |
+| D10 | iPhone/iPad Always on, retention | **A.** Included. Always on audio is kept 7 days, then only the transcript. Transcripts are kept **forever** by default, with a **Keep Always on for** setting. **Amended 2026-12-04 (Casey, Fadell audit: 1b):** the default of Keep Always on for is **90 days if unused**: Always on conversations older than 90 days that were never opened, marked, typed into or used in Your day are deleted; touched ones are kept. "Opened" is tracked on each device and not synced. Existing installs that never chose a value get the new default. The explicit choices are unchanged (§5.5) |
 | D11 | Free and Pro | **A.** Today and Always on are free; AI over them is Pro |
 | D12 | How it fits what exists | **A.** Today replaces the calendar part of **Record by itself**; automatic stop always runs for recordings Today started, with a hard stop at the event's end + 30 minutes; no time limit; type and notebook from the last recording with that title or series; Always on yields to any recording; marks, typed notes, sync and Delete/Strike unchanged |
 | E1 | Standing rules | **Add** |
 | E2 | Today syncs Mac ↔ iPhone (Pro) | **Add** |
-| E3 | **Your day**, end-of-day notes (Pro) | **Add** |
+| E3 | **Your day**, end-of-day notes (Pro) | **Add**. **Amended 2026-12-04 (Casey, Fadell audit: 2b):** **Make Your day** shows only on days with 2 or more recordings or any Always on conversation; the iPhone Always on card shows Your day only once today has a conversation. A Your day already made always shows (§5.7) |
 | E4 | iPhone Live Activity + Control Center controls | **Add** |
 | E5 | Watch complication | **Add** |
 | E6 | Quiet hours | **Add** |
@@ -75,6 +75,62 @@ Nothing was deferred. Casey's "build all of it" approves this spec as long
 as it matches the table above. Choices this spec makes inside his answers
 (engineering and copy, not scope) are listed in §16 so he can overrule any
 of them.
+
+### Amendments after the Fadell audit (2026-12-04)
+
+The audit is in `docs/design/FADELL_AUDIT_AUTO_RECORDING.md`. Casey
+answered its two questions "1b, 2b" (D10 and E3 above). Every other fix
+keeps D1–D12 and E1–E7.
+
+- **A-1** The idle Record screen's headline says "Always on is listening"
+  (or why it's paused) on the Mac and the iPhone (§6.7, §7.5).
+- **A-2** With Today off, the Mac and iPhone Record screens offer "Record
+  your meetings by themselves? **Plan today**" with **Not now** (only
+  with Calendar access; dismissed per device). The Mac setup wizard's
+  Calendar line mentions it.
+- **A-3** Green is gone from Today and Always on: switches are yellow,
+  the listening dot is red, the meter and the Always on tag are neutral.
+- **A-4** The iPhone Today notice says when it records by itself and when
+  it asks for a tap (§5.6).
+- **A-5** iPhone: a tap start posts no second notification; the quiet
+  hours reminder and an overnight plan merge into one (§5.5, §7.3).
+- **A-6** Record by itself is labeled **Record usual notebooks and calls
+  by itself** (§5.3, §6.4).
+- **A-7** Keep Always on for defaults to **90 days if unused** (D10
+  amended 1b, §5.5).
+- **A-8** Make Your day only on days with 2+ recordings or any Always on
+  conversation (E3 amended 2b, §5.7).
+- **A-9** The watch's Today page says where and whether each meeting
+  records, and why one was missed (§8.5).
+- **A-10** A Today row has a chevron and scrolls into view when opened;
+  the rule links are one **Always record…** menu.
+- **A-11** Mac **Pause** is **Pause for 1 hour** and resumes by itself
+  (§6.7).
+- **A-12** Open at login moved to Recording → Starting and is offered,
+  unchecked, in the Today and Always on notices (§5.1).
+- **A-13** Automatic start notifications have a **Copy recording notice**
+  action on the Mac and the iPhone (§5.6).
+- **A-14** The iPhone's Always on card says whether the watch is
+  listening (§7.5).
+- **A-15** Mac Record screen order: Today, then Always on.
+- **A-16** Always on off is one row with a switch on the Mac and the
+  iPhone.
+- **A-17** The Always on Live Activity shows the conversation's timer and
+  has **Mark** (§7.6).
+- **A-18** The inline complication reads "Always on: On/Off"; the tap is a
+  device check (§8.6, `docs/LAUNCH_CHECKLIST.md`).
+- **A-19** Same words on both platforms ("Listening", "You picked it",
+  "Missed: …", "Recorded", "Nothing on your calendar today").
+- **A-20** The Mac Today summary reads "4 meetings · 1 recording now · 1
+  to go".
+- **A-21** Mac Settings hides Rules while Today is off and Quiet hours
+  while Always on is off; Keep Always on for always shows. "No meeting
+  apps found on this Mac" has no doubled period.
+- **A-22** Saving a rule shows **Undo** for 5 seconds.
+- **A-23** The iPhone's **All** button shows the count.
+- **Fixed (review):** on iPhone, deleting an Always on conversation right
+  after a 5-minute part rotation also removes the new part's audio, so the
+  next conversation doesn't carry the deleted audio.
 
 ## 3. What exists and is reused
 
@@ -156,8 +212,10 @@ choosing another device's **Record on** (sync).
   `UserDefaults` `todayLastPlanDay` on iOS). The pure rule
   `plan_due(last_plan_day, now_local, trigger)` is unit-tested on both
   platforms with the same fixtures.
-- **Open at login (Mac).** Settings → General gets **Open at login** (off
-  by default), using `SMAppService.mainApp` (macOS 13+, works in the
+- **Open at login (Mac).** Settings → Recording → Starting has **Open at
+  login** (off by default; amended 2026-12-04: there is no General page).
+  While it isn't on, the Today and Always on notices offer an unchecked
+  **Also open noFriction when I log in**, applied on **Continue**. It uses `SMAppService.mainApp` (macOS 13+, works in the
   sandboxed App Store build and the DMG). Its state is read from
   `SMAppService.mainApp.status`, never stored separately. If the system
   says the user must approve it in System Settings → Login Items
@@ -234,7 +292,10 @@ on your Mac (synced items, E2).
   meeting recording does). It has no time limit.
 - **Notification** at every start: "Recording <title>" / "Tell people
   you're recording. Click to open noFriction." (the existing
-  `up_next::started_notice`). If the start fails, "Couldn't record
+  `up_next::started_notice`), with a **Copy recording notice** action
+  (§5.6). On iPhone a start from tapping the Today notification posts no
+  second notification: the Record screen says "Tell people you're
+  recording." instead. If the start fails, "Couldn't record
   <title>" / the reason (§11), and the item becomes **Missed**.
 - **Stop.** Automatic stop (`meeting_end.rs`, iOS `MeetingEndDetector`)
   always runs for Today recordings, whatever **Stop when it's over** says:
@@ -253,7 +314,9 @@ on your Mac (synced items, E2).
   recording"). Always on is not such a recording: it yields (§5.5).
 - **Stopped early or deleted.** An item that recorded is never recorded
   again that day, even if its recording is deleted.
-- **Record by itself (D12 A).** The existing switch keeps starting the
+- **Record by itself (D12 A).** The existing switch, labeled **Record
+  usual notebooks and calls by itself** since 2026-12-04 (the setting key
+  `auto_start_recording` is unchanged), keeps starting the
   **routine** and **call app** suggestions. Calendar events no longer start
   by themselves through it; they start only through Today. With Today off,
   a calendar Up next card still offers **Record <title>** as today.
@@ -314,9 +377,15 @@ on your Mac (synced items, E2).
   watch: see §7.5 and §8: iOS and watchOS don't let the app start the
   microphone again from the background, so there a pause is a stop with a
   notification and one tap to start again (§15).
-- **Retention (D10).** Settings → Recording → **Keep Always on for**:
-  **Forever** (default), 1 year, 90 days, 30 days, 7 days. Anything but
-  Forever deletes Always on recordings older than that (a Delete, with the
+- **Retention (D10, amended 1b).** Settings → Recording → **Keep Always
+  on for**: **90 days if unused** (default, listed first), Forever, 1
+  year, 90 days, 30 days, 7 days. The default applies whenever the setting
+  was never written, so existing installs get it; a saved Forever stays
+  Forever. **90 days if unused** deletes Always on recordings older than
+  90 days that were never opened, marked (a typed note is a mark) or used
+  in a Your day. "Opened" is recorded on each device (Mac
+  `meetings.opened_at`, iPhone `Meeting.openedAt`) and is not synced. The
+  explicit choices delete every Always on recording older than that (a Delete, with the
   full purge; with sync, the other device deletes them too, and the
   confirmation says so). It runs when chosen (after a confirmation with the
   count), 90 seconds after launch and once a day, never while recording.
@@ -327,7 +396,11 @@ on your Mac (synced items, E2).
   default; when on, a start and end time (default 9:00 PM to 7:00 AM).
   Always on doesn't listen then. Mac: pauses and resumes by itself.
   iPhone and watch: stops at the start, and at the end posts "Quiet hours
-  are over" / "Tap to turn Always on back on." Today recordings are not
+  are over" / "Tap to turn Always on back on." On iPhone, when a Today
+  plan is made in the background while that reminder is pending, the two
+  become one notification at the end of quiet hours: the plan's title
+  ("Today: 4 meetings, 3 will record") with "Tap to turn Always on back
+  on.", and no separate plan notification. Today recordings are not
   affected by quiet hours.
 - **Indicator (D3).** Mac: the menu bar icon is the recording icon (red
   dot) while anything records, Always on included, plus macOS's own
@@ -338,11 +411,16 @@ on your Mac (synced items, E2).
 ### 5.6 Notices and the recording notice (D3, E7)
 
 - **Today notice**, once per device, before Plan today from my calendar
-  is turned on: "noFriction will start recording the meetings you pick, by
-  itself, when they start. In California and some other places everyone in
-  a conversation has to agree to be recorded. Tell people you're
-  recording; noFriction reminds you every time it starts." Buttons
-  **Continue** / **Not now** (never "Allow", 5.1.1).
+  is turned on. Mac: "noFriction will start recording the meetings you
+  pick, by itself, when they start. In California and some other places
+  everyone in a conversation has to agree to be recorded. Tell people
+  you're recording; noFriction reminds you every time it starts." iPhone
+  and iPad (amended 2026-12-04, A-4): "noFriction records the meetings you
+  pick by itself while the app is open or Always on is listening, and
+  otherwise asks for one tap when they start. In California and some
+  other places everyone in a conversation has to agree to be recorded.
+  Tell people you're recording; noFriction reminds you every time it
+  starts." Buttons **Continue** / **Not now** (never "Allow", 5.1.1).
 - **Always on notice**, once per device, before Always on starts: "Always
   on keeps the microphone on and writes down everything it hears,
   including people who aren't in a meeting with you. Turn it off where
@@ -356,9 +434,16 @@ on your Mac (synced items, E2).
   clipboard for the meeting chat. Default text: "This meeting is recorded
   and transcribed with noFriction." Editable in Settings → Recording (1 to
   280 characters). Mac: a button in the capture bar while recording, and
-  the tray item **Copy recording notice**. iPhone/iPad: a button on the
-  Record screen while recording (no clipboard from a Live Activity). Watch:
-  none (no clipboard).
+  the tray item **Copy recording notice**, and a **Copy recording notice**
+  action on every automatic start notification (Today and Record by
+  itself, both flavors, through the Swift bridge's
+  `UNUserNotificationCenter` category `NF_RECORDING_STARTED`; when the app
+  isn't bundled, the plain notification is posted). iPhone/iPad: a button
+  on the Record screen while recording, and a **Copy recording notice**
+  action on the Today start notification (starts the recording and
+  copies) and on the "Recording <title>" notification (copies and opens
+  the Record tab). No clipboard from a Live Activity. Watch: none (no
+  clipboard).
 
 ### 5.7 Your day (E3, Pro)
 
@@ -366,8 +451,12 @@ on your Mac (synced items, E2).
   follow-ups, people, and a short line per conversation and meeting, each
   linking to its recording. Made from the day's recordings (Always on
   conversations and every other recording of that day).
-- **Where.** At the top of the **Always on** notebook's page, one entry
-  per day (newest first), and on each day's group in Recordings. Button
+- **Where (amended 2026-12-04, 2b).** At the top of the **Always on**
+  notebook's page, one entry per day (newest first), and on a day's group
+  in Recordings when that day has 2 or more recordings or any Always on
+  conversation, or already has a Your day. On iPhone the Always on card
+  shows Your day only once today has an Always on conversation (or
+  today's Your day exists). Button
   **Make Your day** (Pro; paywall `your_day`), **Make again** when one
   exists.
 - **Automatically**, when **Make notes automatically** is on, Pro is
@@ -524,7 +613,8 @@ recomputed, so moving a meeting keeps its item.
 Settings keys (all in `settings`): `autorecord_enabled` ("false"),
 `autorecord_notice_accepted`, `autorecord_last_plan_day`,
 `always_on_enabled`, `always_on_notice_accepted`, `always_on_keep`
-("forever" | "365" | "90" | "30" | "7"), `quiet_hours` ("off" or
+("unused_90" | "forever" | "365" | "90" | "30" | "7"; absent means
+"unused_90"), `quiet_hours` ("off" or
 "HH:MM-HH:MM"), `recording_notice_text`, `today_screens_default_link`
 ("window"), `today_screens_default_other` ("none").
 
@@ -584,7 +674,10 @@ now runs, in order:
 3. The existing Up next `compute` and call sampling, with one change: a
    `calendar` suggestion is never auto-started by Record by itself
    (D12 A); a calendar event that has a ticked plan item for this device
-   is not suggested at all (Today owns it).
+   is not suggested at all (Today owns it). In Settings the Record by
+   itself switch reads **Record usual notebooks and calls by itself**
+   ("Records instead of asking, and tells you it did. Calendar meetings
+   are recorded by Today. Tell people you're recording.").
 
 `up_next`'s `is_recording(state)` (used by `compute` and by the call
 tracker's `recording` input) is replaced by `recording_state::active()`,
@@ -752,10 +845,18 @@ private browser windows) applies to every screen as today.
   (`space::free_bytes`) is under 500 MB (resumes above 1 GB).
 - **Pause and resume** stop and start the capture engine and the provider;
   the clock finishes the conversation first.
-- **UI.** The idle Record screen shows the **Always on** card: "Listening"
-  with a level meter, the current conversation's live lines (the same
-  component as the live transcript), **Type a note**, **Pause**, **Turn
-  off**, and the reason when paused. The capture bar shows while a
+- **UI.** The idle Record screen shows the **Today** card first, then the
+  **Always on** card: a red dot and "Listening" with a neutral level
+  meter, the current conversation's live lines (the same component as the
+  live transcript), **Type a note**, **Pause for 1 hour**, **Turn off**,
+  and the reason when paused. The screen's headline says "Always on is
+  listening" (or "Always on is paused until 11:20 AM", or the pause's
+  reason) instead of "Ready when you are". **Pause for 1 hour** (amended
+  2026-12-04, A-11) is an owner pause that ends by itself after an hour
+  (`paused_until`); then quiet hours, battery and disk decide as usual.
+  Resume, Turn off and a new start clear it. Off, the card is one row:
+  "Always on", "Write down every conversation on this Mac.", a switch and
+  **Not now** (hides the card on this Mac; the tray still turns it on). The capture bar shows while a
   conversation is open. The tray gets a checkable **Always on** item and
   the recording icon (`icons/tray-recording.png`, not a template, so the
   dot is red) whenever `recording_state::active() != None`.
@@ -848,10 +949,14 @@ an iPhone Today item starts:
    is already on, so the conversation ends and the meeting recording
    begins in the same audio session (§7.5) with no tap.
 3. **With one tap** otherwise: a local notification planned at start − 1
-   min ("<title> is starting" / "Tap to record it."), category
-   `TODAY_START`, time-sensitive interruption level (the Time Sensitive
-   Notifications capability is added). Tapping it opens noFriction, which
-   starts the recording at once (no sheet), the same as rule 1.
+   min ("<title> is starting" / "Tap to record it. Tell people you're
+   recording."; Ask me items add that Capture screen is on the Record
+   screen), category `TODAY_START`, time-sensitive interruption level
+   (the Time Sensitive Notifications capability is added). Tapping it
+   opens noFriction, which starts the recording at once (no sheet), the
+   same as rule 1, and posts no "Recording <title>" notification: the
+   Record screen shows "Tell people you're recording." The **Copy
+   recording notice** action does the same and also copies the notice.
 4. **With one tap without opening the app**: the **Record** control in
    Control Center, on the Lock Screen or on the Action button (E4) runs
    `RecordNowIntent` (`AudioRecordingIntent`), which records the item that
@@ -916,7 +1021,17 @@ what's playing stays Pro). Watch items have no screens.
   it; at its stop, Always on continues (same engine, so iOS allows it).
 - **Listen on Apple Watch**: the iPhone does not use its microphone; the
   watch records (§8) and the iPhone builds the conversations from the
-  parts as they arrive.
+  parts as they arrive. The card then says "Apple Watch: listening since
+  9:14 AM" while parts keep arriving (the last one ended less than 11
+  minutes ago), "Apple Watch: off since 10:02 AM" after the final part,
+  and otherwise the instruction to start it on the watch.
+- **Screen (amended 2026-12-04).** The Record tab's headline reads
+  "Always on is listening" with a red dot while it listens ("Ready"
+  otherwise). The card says "Listening"; when yielding, "Paused while a
+  recording runs. Listens again after." Off, the card is one row: a
+  switch **Always on** with "Write down every conversation on this
+  iPhone." (or iPad) and **Not now**, which hides the card on this device;
+  a card stopped for a reason always shows.
 - **Retention**: Always on recordings' audio is removed 7 days after they
   end (Storage's Remove audio; `sweep` at launch and when Storage opens),
   and Keep Always on for deletes the whole recording (§5.5).
@@ -924,13 +1039,19 @@ what's playing stays Pro). Watch items have no screens.
 ### 7.6 Live Activity and controls (E4)
 
 - `RecordingActivityAttributes { kind: "meeting" | "class" | "personal" |
-  "always_on" }`, content state `{ startedAt, paused, listening, marks }`.
-  Lock Screen and Dynamic Island show "Recording · Meeting · 12:04" or
-  "Always on · listening". No title, no notebook, no transcript text
-  (the Lock Screen is visible to others).
+  "always_on" }`, content state `{ startedAt, paused, listening, marks,
+  conversationStartedAt }`. Lock Screen and Dynamic Island show
+  "Recording · Meeting · 12:04" or, for Always on, "Listening" with the
+  open conversation's timer (nothing when no conversation is open;
+  `AlwaysOnController` updates it when a conversation opens, finishes or
+  is deleted, and the marks count resets with each new conversation). No
+  title, no notebook, no transcript text (the Lock Screen is visible to
+  others).
 - Buttons (`LiveActivityIntent`s, run in the app): **Mark** (★),
-  **Pause/Resume**, **Stop** (Always on: **Turn off**), and **Capture
-  screen** for an Ask me item (opens the app).
+  **Pause/Resume**, **Stop** (Always on: **Mark** and **Turn off**), and
+  **Capture screen** for an Ask me item (opens the app). Under Always on,
+  **Mark** marks the open conversation, opening one if none is open
+  (amended 2026-12-04, A-17).
 - Controls (`ControlWidget`, iOS 18): **Record** (`RecordNowIntent`) and
   **Always on** (a toggle, `AlwaysOnIntent`). Both are
   `AudioRecordingIntent`s; both refuse with a message until the matching
@@ -1069,8 +1190,16 @@ A page after Recordings lists today's items that the iPhone sent:
   (today's items only, at most 40, titles trimmed to 80 characters), and
   `quietHours`. This is the first time event titles reach the watch, and
   only for today.
-- **What the page shows**: each meeting's time and title, and a switch,
-  **On Apple Watch**.
+  Amended 2026-12-04 (A-9): an optional 8th field carries a missed
+  item's reason as the iPhone's own label (at most 80 characters). Older
+  watches read 7 fields and ignore it; from an older iPhone the watch
+  shows "Missed".
+- **What the page shows**: each meeting's time and title, and under the
+  title: planned and recording on the watch, the switch **On Apple
+  Watch**; planned and recording on the iPhone, "Records on iPhone" and
+  the switch; planned and recording on the Mac, "Records on your Mac";
+  planned and not ticked, "Not recording" and the switch; missed,
+  "Missed: <reason>" (or "Missed"); other states as before.
 - **Flipping the switch** sends `transferUserInfo(["todayChange": [id,
   recordOn]])`. The iPhone applies it as a change made by hand
   (`user_set`) and sends the context again.
@@ -1085,7 +1214,8 @@ A page after Recordings lists today's items that the iPhone sent:
 - **Families**: `accessoryCircular`, `accessoryCorner`,
   `accessoryRectangular`, `accessoryInline`.
 - **What it shows**:
-  - Always on: a filled dot plus "On", or "Off".
+  - Always on: a filled dot plus "On", or "Off". Inline: a filled or
+    empty circle with "Always on: On" / "Always on: Off".
   - Rectangular only: the next watch Today item's time ("Next 10:00").
     No title, because the watch face is visible to others.
 - **Tap**: opens the app with `widgetURL` `nofriction-watch://always-on`.
@@ -1314,7 +1444,7 @@ display.
 | Rules count | At most 200 | `LIMIT: rules` |
 | `always_on_set(true, notice_accepted)` | As for Today | `NOTICE_REQUIRED` |
 | `quiet_hours_set` | `off` or `HH:MM-HH:MM`, 00:00 to 23:59, start ≠ end | `INVALID: quiet_hours` |
-| `always_on_keep_set` | `forever` \| `365` \| `90` \| `30` \| `7` | `INVALID: keep` |
+| `always_on_keep_set` | `unused_90` \| `forever` \| `365` \| `90` \| `30` \| `7` | `INVALID: keep` |
 | `recording_notice_set` | Trimmed, 1 to 280 characters, no control characters | `INVALID: notice` |
 | `your_day_make.day` | `YYYY-MM-DD`, from 90 days ago to today | `INVALID: day` |
 | Calendar event title | Trimmed, cut to 200 chars (80 on the watch) | Stored cut, never rejected |

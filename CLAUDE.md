@@ -184,8 +184,9 @@ these rules apply.
   rules: `docs/design/FADELL_V2.md`; owner request 2026-11-12):
   - **A recording never starts by itself unless the user turned that on.**
     Up next only offers (a card, the tray's first item, a notification);
-    **Record by itself** (`auto_start_recording`) is off by default and its
-    setting says "Tell people you're recording." A call that was on when a
+    **Record by itself** (`auto_start_recording`; the row is labeled
+    **Record usual notebooks and calls by itself**) is off by default and
+    its setting says "Tell people you're recording." A call that was on when a
     recording stopped must not start another (`up_next::CallTracker`).
   - **No AI runs by itself while recording.** The note field keeps what is
     typed; notes are made after Stop. Don't bring back live AI cards or

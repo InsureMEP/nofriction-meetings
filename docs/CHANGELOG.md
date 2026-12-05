@@ -29,27 +29,53 @@ On `main`, not in a build yet.
   watch, by the iPhone a few minutes behind), saved as Personal
   recordings in an **Always on** notebook, one per conversation. A
   meeting recording takes the microphone and Always on resumes after it.
-  Always on audio is kept 7 days, then only the transcript; **Keep Always
-  on for** sets how long transcripts are kept.
+  Always on audio is kept 7 days, then only the transcript. **Keep Always
+  on for** sets how long transcripts are kept; the default, **90 days if
+  unused**, deletes conversations older than 90 days that you never
+  opened, marked, typed into or used in Your day. While it listens, the
+  Record screen's headline says "Always on is listening" with a red dot.
+  On the Mac, **Pause for 1 hour** listens again by itself.
 - **Rules and quiet hours.** Always or never record a series, a person or
-  meetings with a call link. Quiet hours pause Always on.
-- **Open at login (Mac)**, off unless you turn it on.
+  meetings with a call link, from a meeting's **Always record…** menu,
+  with **Undo**. Quiet hours pause Always on. On iPhone, the end of quiet
+  hours and an overnight plan arrive as one notification.
+- **Open at login (Mac)**, off unless you turn it on: in Settings →
+  Recording → Starting, and offered (unticked) when you turn on Today or
+  Always on.
 - **Copy recording notice** puts your "I'm recording" text on the
-  clipboard. Every automatic start says "Tell people you're recording."
+  clipboard, also from a button on every automatic start notification
+  (Mac and iPhone). Every automatic start says "Tell people you're
+  recording." On iPhone, a start from tapping the Today notification
+  posts no second notification.
 - **Live Activity and Control Center controls (iPhone and iPad)** for
-  Record and Always on, and a **watch complication** for Always on.
-- **Your day (Pro).** End-of-day notes from the day's recordings.
+  Record and Always on (under Always on: the conversation's minutes,
+  **Mark** and **Turn off**), and a **watch complication** for Always on
+  ("Always on: On" / "Always on: Off"). The watch's Today page says where
+  each meeting records and why one was missed.
+- **Your day (Pro).** End-of-day notes from the day's recordings, offered
+  on days with 2 or more recordings or an Always on conversation.
 - **Today on both devices (Pro, part of Sync).** The day's plan syncs
   between Mac and iPhone so only one device records each meeting.
-- **On the Mac**: the Record screen shows the **Today** and **Always on**
-  cards; the menu-bar icon gets **Today ▸** (tick a meeting on or off),
+- **On the Mac**: the Record screen shows the **Today** card, then
+  **Always on** (one row with a switch while it's off); with Today off it
+  offers **Plan today**. The menu-bar icon gets **Today ▸** (tick a meeting on or off),
   **Always on** and **Copy recording notice**, and turns into a red dot
   while anything records. Recordings groups a day's Always on
   conversations into one line ("Always on · 6 conversations · 3 h 10 min")
-  and a Today recording says "Recorded by itself (Today)". Settings gets a
-  **General** page (Open at login) and, under Recording, **Plan today from
-  my calendar**, **Rules**, **Always on**, **Quiet hours**, **Keep Always on
-  for** and the **Recording notice** text.
+  and a Today recording says "Recorded by itself (Today)". Settings gets,
+  under Recording, **Plan today from my calendar** and **Open at login**
+  (in Starting), **Rules** (while Today is on), **Always on**, **Quiet
+  hours** (while Always on is on), **Keep Always on for** and the
+  **Recording notice** text.
+
+### Changed
+- **Record by itself (Mac)** is labeled **Record usual notebooks and calls
+  by itself**; calendar meetings are recorded by Today.
+
+### Fixed
+- **Always on (iPhone)**: deleting a conversation right after its audio
+  moved to a new 5-minute part also removes that part, so the next
+  conversation no longer carries the deleted audio.
 
 ## [Mac 4.2.0 (51) · iPhone and iPad 2.1.0 (16)] - 2026-11-24
 
