@@ -509,7 +509,7 @@ fn gone_item(row: &MetaRow) -> Option<p::GoneItem> {
 async fn recording_item(conn: &mut SqliteConnection, id: &str, modified: i64) -> Result<Option<p::RecordingItem>, String> {
     let Some(wire) = p::wire_id(id) else { return Ok(None) };
     let Some(r) = sqlx::query(
-        "SELECT id, title, started_at, ended_at, planned_minutes, class_name, recording_kind, started_by FROM meetings WHERE id = ?",
+        "SELECT id, title, started_at, ended_at, planned_minutes, class_name, recording_kind, started_by, opened_at FROM meetings WHERE id = ?",
     )
     .bind(id)
     .fetch_optional(&mut *conn)
@@ -566,6 +566,7 @@ async fn recording_item(conn: &mut SqliteConnection, id: &str, modified: i64) ->
         people,
         modified,
         started_by: r.get::<Option<String>, _>("started_by").filter(|s| STARTED_BY.contains(&s.as_str())),
+        opened: opt_ms(r.get("opened_at")),
     }))
 }
 
@@ -1465,7 +1466,12 @@ async fn apply_recording(tx: &mut SqliteConnection, peer: &str, r: &p::Recording
     let exists = meeting_exists(tx, &id).await?;
     match newer(tx, "recording", &id, r.modified).await? {
         None => return Ok(false),
-        Some(false) if exists => return Ok(false),
+        Some(false) if exists => {
+            // Ours is newer, but opened on the peer still counts: merged as
+            // a change of ours, so every device gets the earliest
+            clear_apply(tx).await?;
+            return merge_opened(tx, &id, r.opened).await;
+        }
         _ => {}
     }
     set_apply(tx, peer, r.modified).await?;
@@ -1516,6 +1522,7 @@ async fn apply_recording(tx: &mut SqliteConnection, peer: &str, r: &p::Recording
             .await
             .map_err(err("Couldn't update a recording"))?;
     }
+    merge_opened(tx, &id, r.opened).await?;
     // Calendar details and people
     match &r.cal {
         Some(c) => {
@@ -1609,6 +1616,29 @@ async fn apply_recording(tx: &mut SqliteConnection, peer: &str, r: &p::Recording
         .execute(&mut *tx)
         .await
         .map_err(err("Couldn't save sync state"))?;
+    Ok(true)
+}
+
+/// First opened (or used in a Your day) on any device: the earliest of ours
+/// and the peer's, never cleared ("90 days if unused", docs/AUTO_RECORDING.md
+/// §5.5). true if it changed.
+async fn merge_opened(tx: &mut SqliteConnection, id: &str, incoming: Option<i64>) -> Result<bool, String> {
+    let Some(incoming) = incoming else { return Ok(false) };
+    let ours: Option<String> = sqlx::query_scalar("SELECT opened_at FROM meetings WHERE id = ?")
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(err("Couldn't read a recording"))?
+        .flatten();
+    if opt_ms(ours).is_some_and(|o| o <= incoming) {
+        return Ok(false);
+    }
+    sqlx::query("UPDATE meetings SET opened_at = ? WHERE id = ?")
+        .bind(p::from_ms(incoming).to_rfc3339())
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(err("Couldn't update a recording"))?;
     Ok(true)
 }
 

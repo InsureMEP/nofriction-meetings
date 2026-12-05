@@ -82,7 +82,8 @@ export function NoticeDialog({
 }: {
     title: string;
     text: string;
-    onContinue: () => void;
+    /** `loginError`: Open at login couldn't be set; the caller shows it once the dialog closes */
+    onContinue: (loginError: string | null) => void;
     onNotNow: () => void;
     busy?: boolean;
     error?: string | null;
@@ -101,15 +102,18 @@ export function NoticeDialog({
     }, [loginOption]);
     const showLogin = loginOption && loginStatus !== null && loginStatus !== "enabled";
     // Open at login never holds the feature back: a failure is a line here
+    // and, once the feature is on and the dialog gone, the caller's
     const cont = async () => {
+        let failed: string | null = null;
         if (showLogin && login) {
             try {
                 setLoginStatus(await loginItemApi.set(true));
             } catch (e) {
-                setLoginError(`noFriction couldn't be set to open at login: ${errorText(e)}`);
+                failed = `noFriction couldn't be set to open at login: ${errorText(e)}`;
+                setLoginError(failed);
             }
         }
-        onContinue();
+        onContinue(failed);
     };
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => e.key === "Escape" && onNotNow();
@@ -250,12 +254,13 @@ export function TodayCard({ screensAllowed = null }: TodayCardProps) {
             .then((a) => setCalendarAllowed(a === "authorized"))
             .catch(() => setCalendarAllowed(false));
     }, [enabled]);
-    const acceptOffer = async () => {
+    const acceptOffer = async (loginError: string | null) => {
         setOfferBusy(true);
         setOfferError(null);
         try {
             setView(await todayApi.setEnabled(true, true));
             setOfferNotice(false);
+            setItemError(loginError);
             refresh();
         } catch (e) {
             setOfferError(`Couldn't turn on Today: ${errText(e).replace(/^[A-Z_]+:\s*/, "")}`);
@@ -308,7 +313,7 @@ export function TodayCard({ screensAllowed = null }: TodayCardProps) {
                         busy={offerBusy}
                         error={offerError}
                         loginOption
-                        onContinue={() => void acceptOffer()}
+                        onContinue={(loginError) => void acceptOffer(loginError)}
                         onNotNow={() => {
                             setOfferNotice(false);
                             setOfferError(null);

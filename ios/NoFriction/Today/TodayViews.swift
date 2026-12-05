@@ -476,6 +476,8 @@ struct TodaySettingsSection: View {
         } footer: {
             Text("Always on keeps the microphone on and writes down every conversation as it happens, on this \(DeviceName.current). Its audio is kept 7 days, then only the transcript. iOS can't turn the microphone back on by itself, so after a call, low battery or quiet hours it stops and a notification asks for one tap. With 90 days if unused, conversations you never opened, marked, typed a note into or used in Your day are deleted after 90 days.")
         }
+        // New quiet hours: the old end's reminder no longer applies
+        .onChange(of: quietHours) { _, _ in alwaysOn.quietHoursChanged() }
         Section {
             TextField("Recording notice", text: $noticeDraft, axis: .vertical)
                 .onSubmit(saveNotice)

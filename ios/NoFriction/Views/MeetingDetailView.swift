@@ -112,7 +112,7 @@ struct MeetingDetailView: View {
                 jumpTarget = nil
             }
             .onAppear {
-                // "90 days if unused" keeps an Always on conversation once it was opened (local only)
+                // "90 days if unused" keeps an Always on conversation once it was opened (synced)
                 if meeting.isAlwaysOn && meeting.openedAt == nil {
                     meeting.openedAt = .now
                     try? context.save()

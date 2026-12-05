@@ -34,7 +34,10 @@ are the exception to "ticks stay on the device" (below): their Record,
 Record on, Screens, Type and Notebook choices travel. Plan items older than
 30 days are deleted on both devices (each delete is a `gone`); rules stay
 until deleted. Always on settings, notices, quiet hours and Your day don't
-sync. A recording also carries who started it (`startedBy`).
+sync. A recording also carries who started it (`startedBy`) and when it
+was first opened or used in a Your day on any device (`opened`: the
+earliest wins, even over a newer version of the recording, and it is never
+cleared), so "90 days if unused" keeps it on every device.
 
 A recording's fields: title, start and end, type (Meeting · Class ·
 Personal), notebook, planned length, and the calendar fields (event, planned
@@ -172,7 +175,7 @@ Each item has `"k"`. Times are integer milliseconds since 1970.
 
 | `k` | Fields |
 |-----|--------|
-| `recording` | `id`, `title`, `started`, `ended?`, `kind` (`meeting`/`class`/`personal`), `notebook?`, `planned?` (minutes), `cal?` {`event?`, `start?`, `end?`, `location?`, `url?`, `notes?`}, `people` [{`email`, `name?`, `role`}], `mod`, `startedBy?` (`today`/`up_next`/`always_on`; older versions ignore it) |
+| `recording` | `id`, `title`, `started`, `ended?`, `kind` (`meeting`/`class`/`personal`), `notebook?`, `planned?` (minutes), `cal?` {`event?`, `start?`, `end?`, `location?`, `url?`, `notes?`}, `people` [{`email`, `name?`, `role`}], `mod`, `startedBy?` (`today`/`up_next`/`always_on`; older versions ignore it), `opened?` (ms; earliest wins; older versions ignore it) |
 | `line` | `id`, `rec`, `text`, `at`, `dur?` (ms), `speaker?`, `src?` (`screen`: heard from what was playing during iPhone screen capture, `Segment.source`; the Mac keeps it in `transcripts.source`) |
 | `edit` | `id`, `rec`, `keep` (see below) |
 | `strike` | `id`, `rec`, `target` (`words`/`line`/`screen`), `from?`, `to?`, `created`, `reason?`, `line?` (id of the line holding the marker), `count?` (screens it removed) |

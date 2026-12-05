@@ -628,6 +628,14 @@ async fn save_locked(
         .bind(meeting_id)
         .execute(&mut *conn)
         .await?;
+        // Used in a Your day counts as opened: "90 days if unused" keeps the
+        // conversation, and the field syncs, so on the other device too
+        sqlx::query("UPDATE meetings SET opened_at = ? WHERE id = ? AND started_by = ? AND opened_at IS NULL")
+            .bind(Utc::now().to_rfc3339())
+            .bind(meeting_id)
+            .bind(crate::always_on::STARTED_BY)
+            .execute(&mut *conn)
+            .await?;
     }
     Ok(())
 }

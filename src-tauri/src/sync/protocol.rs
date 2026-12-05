@@ -232,6 +232,11 @@ pub struct RecordingItem {
     /// Older versions ignore the field.
     #[serde(default, rename = "startedBy", skip_serializing_if = "Option::is_none")]
     pub started_by: Option<String>,
+    /// When it was first opened, or used in a Your day, on any device (ms):
+    /// "90 days if unused" keeps it everywhere. Earliest wins; never cleared.
+    /// Older versions ignore the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opened: Option<i64>,
 }
 
 /// A Today plan item (docs/AUTO_RECORDING.md §9). Strings are the stored

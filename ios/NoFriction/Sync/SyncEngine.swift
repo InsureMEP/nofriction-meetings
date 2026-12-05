@@ -119,11 +119,21 @@ struct SyncEngine {
             id: SyncIDs.wire(m.id), title: m.title, started: SyncIDs.ms(m.startedAt), ended: m.endedAt.map(SyncIDs.ms),
             kind: m.kind.rawValue, notebook: m.courseName.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 },
             planned: m.plannedMinutes.map(Int64.init), cal: cal.isEmpty ? nil : cal, people: people, modified: modified,
-            startedBy: m.startedBy.flatMap { Self.startedByValues.contains($0) ? $0 : nil }))
+            startedBy: m.startedBy.flatMap { Self.startedByValues.contains($0) ? $0 : nil },
+            opened: m.openedAt.map(SyncIDs.ms)))
     }
 
     /// `startedBy` values that travel (anything else isn't sent or kept)
     static let startedByValues: Set<String> = ["today", "up_next", "always_on"]
+    /// First opened anywhere ("90 days if unused", docs/AUTO_RECORDING.md
+    /// §5.5): the earliest of ours and the peer's, never cleared. true if it changed.
+    @discardableResult
+    static func mergeOpened(_ incoming: Int64?, into m: Meeting) -> Bool {
+        guard let incoming else { return false }
+        if let mine = m.openedAt, SyncIDs.ms(mine) <= incoming { return false }
+        m.openedAt = SyncIDs.date(incoming)
+        return true
+    }
 
     func lineItem(_ s: Segment, in m: Meeting) -> SyncItem? {
         guard let id = s.syncID else { return nil }
@@ -482,9 +492,10 @@ struct SyncEngine {
             guard !isGone("recording", r.id, ledger), let id = SyncIDs.uuid(r.id) else { return false }
             let existing = meeting(r.id)
             if let m = existing {
-                // Changed here since the last sync too: the iPhone's version wins (docs/SYNC.md)
+                // Changed here since the last sync too: the iPhone's version wins (docs/SYNC.md),
+                // but opened on the Mac still counts (it goes back with the iPhone's version)
                 let mine = recordingItem(m, modified: 0)
-                if let known = state.hash("recording", r.id), known != Self.hash(mine) { return false }
+                if let known = state.hash("recording", r.id), known != Self.hash(mine) { return Self.mergeOpened(r.opened, into: m) }
             }
             let m = existing ?? {
                 let m = Meeting(title: r.title, startedAt: SyncIDs.date(r.started))
@@ -506,6 +517,7 @@ struct SyncEngine {
             m.inviteNotes = r.cal?.notes
             // Who started it; an older Mac (no field) never clears it
             if let by = r.startedBy, Self.startedByValues.contains(by) { m.startedBy = by }
+            Self.mergeOpened(r.opened, into: m)
             applyPeople(r.people, to: m)
             state.setHash("recording", r.id, Self.hash(recordingItem(m, modified: 0)))
             return true

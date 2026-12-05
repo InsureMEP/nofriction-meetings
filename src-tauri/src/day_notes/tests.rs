@@ -313,6 +313,19 @@ async fn notes_first_then_one_request_linking_each_recording() {
         vec!["a", "b"]
     );
     assert!(!note.removed);
+    // Used in Your day counts as opened for Always on ("90 days if unused", synced)
+    let opened = |id: &'static str| {
+        let pool = f.db.pool().clone();
+        async move {
+            sqlx::query_scalar::<_, Option<String>>("SELECT opened_at FROM meetings WHERE id = ?")
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    assert!(opened("b").await.is_some(), "the Always on conversation");
+    assert!(opened("a").await.is_none(), "only Always on");
 
     // Make again: the notes are fresh, so only the Your day request
     let m2 = Mock::new();

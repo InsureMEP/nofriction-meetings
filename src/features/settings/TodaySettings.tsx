@@ -119,7 +119,17 @@ export function PlanTodayRow({ showToast }: { showToast: ShowToast }) {
                 />
             </div>
             {notice && (
-                <NoticeDialog title="Plan today from my calendar" text={TODAY_NOTICE} busy={busy} loginOption onContinue={() => void turn(true, true)} onNotNow={() => setNotice(false)} />
+                <NoticeDialog
+                    title="Plan today from my calendar"
+                    text={TODAY_NOTICE}
+                    busy={busy}
+                    loginOption
+                    onContinue={(loginError) => {
+                        if (loginError) showToast(loginError, true);
+                        void turn(true, true);
+                    }}
+                    onNotNow={() => setNotice(false)}
+                />
             )}
         </>
     );
@@ -351,7 +361,19 @@ function AlwaysOnSection({ showToast }: { showToast: ShowToast }) {
                     ))}
                 </select>
             </div>
-            {notice && <NoticeDialog title="Always on" text={ALWAYS_ON_NOTICE} busy={busy} loginOption onContinue={() => void turn(true, true)} onNotNow={() => setNotice(false)} />}
+            {notice && (
+                <NoticeDialog
+                    title="Always on"
+                    text={ALWAYS_ON_NOTICE}
+                    busy={busy}
+                    loginOption
+                    onContinue={(loginError) => {
+                        if (loginError) showToast(loginError, true);
+                        void turn(true, true);
+                    }}
+                    onNotNow={() => setNotice(false)}
+                />
+            )}
         </section>
     );
 }

@@ -180,7 +180,8 @@ pub async fn always_on_keep_set(app: AppHandle, value: String) -> Result<KeepRes
 }
 
 /// The Recordings list opened an Always on conversation: it is kept by the
-/// default Keep Always on for (`unused_90`). Local only: not synced.
+/// default Keep Always on for (`unused_90`). Synced with the recording
+/// (`opened`, earliest wins), so the other device keeps it too.
 #[tauri::command(rename_all = "camelCase")]
 pub async fn recording_opened(app: AppHandle, meeting_id: String) -> Result<(), String> {
     let state = app_state(&app).map_err(|e| e.to_string())?;

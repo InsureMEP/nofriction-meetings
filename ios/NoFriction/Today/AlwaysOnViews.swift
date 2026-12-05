@@ -19,8 +19,9 @@ struct AlwaysOnCard: View {
     @State private var error: String?
 
     var body: some View {
-        // Off and dismissed: nothing; a stop (a call, battery) always shows
-        if !(alwaysOn.status == .off && offerDismissed && error == nil) {
+        // Off and dismissed: nothing; a stop (a call, battery) and listening
+        // on the watch (its state, A-14) always show
+        if !(alwaysOn.status == .off && offerDismissed && error == nil && !onWatch) {
             VStack(alignment: .leading, spacing: 10) {
                 switch alwaysOn.status {
                 case .off, .stopped:
@@ -82,7 +83,6 @@ struct AlwaysOnCard: View {
         if case .stopped(let reason) = alwaysOn.status {
             Text(reason.label).font(.subheadline).foregroundStyle(Theme.accent)
         }
-        let onWatch = AlwaysOnController.watchListeningAvailable && listenOn == "watch"
         if onWatch {
             HStack {
                 Label("Always on", systemImage: "ear").font(.headline)
@@ -116,7 +116,8 @@ struct AlwaysOnCard: View {
             }
             .pickerStyle(.segmented)
         }
-        let showsNotNow = alwaysOn.status == .off && !offerDismissed
+        // Not now hides the card, so never while it shows the watch's state
+        let showsNotNow = alwaysOn.status == .off && !offerDismissed && !onWatch
         if showsNotNow || (!onWatch && offersYourDay) {
             HStack {
                 if showsNotNow {
@@ -130,6 +131,9 @@ struct AlwaysOnCard: View {
             }
         }
     }
+
+    /// Listen on is Apple Watch: the card shows the watch's state
+    private var onWatch: Bool { AlwaysOnController.watchListeningAvailable && listenOn == "watch" }
 
     @ViewBuilder private var yourDayButton: some View {
         if offersYourDay {

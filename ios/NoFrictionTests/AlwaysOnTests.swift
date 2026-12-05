@@ -353,6 +353,34 @@ final class AlwaysOnControllerTests: XCTestCase {
         XCTAssertFalse(c.mergePlanNotice(title: "Today: 1 meeting, 1 will record"), "it fired: the plan posts its own")
     }
 
+    /// Back on, or quiet hours changed, before their end: the reminder goes and the plan posts its own.
+    func testTurningBackOnOrChangingQuietHoursDropsTheirEndReminder() async throws {
+        let c = make()
+        var cancelled: [String] = []
+        c.env.notify = { _, _, _, _ in }
+        c.env.cancelNotification = { cancelled.append($0) }
+        defaults.set("10:00-11:00", forKey: AlwaysOnController.Keys.quietHours)
+        try await c.turnOn(noticeAccepted: true)
+        XCTAssertEqual(cancelled, [], "nothing pending")
+        now = t0.addingTimeInterval(3600)   // 10:00 in Los Angeles
+        c.tick()
+        XCTAssertEqual(c.status, .stopped(.quietHours))
+        defaults.set(QuietHours.off, forKey: AlwaysOnController.Keys.quietHours)
+        c.quietHoursChanged()
+        XCTAssertEqual(cancelled, [AlwaysOnController.quietOverID])
+        XCTAssertFalse(c.mergePlanNotice(title: "Today: 4 meetings, 3 will record"), "the plan posts its own")
+
+        defaults.set("10:30-11:00", forKey: AlwaysOnController.Keys.quietHours)
+        try await c.turnOn()
+        now = t0.addingTimeInterval(5400)   // 10:30
+        c.tick()
+        XCTAssertEqual(c.status, .stopped(.quietHours))
+        now = t0.addingTimeInterval(7300)   // after 11:00
+        try await c.turnOn()
+        XCTAssertEqual(cancelled, [AlwaysOnController.quietOverID, AlwaysOnController.quietOverID], "turned back on: the reminder goes")
+        XCTAssertFalse(c.mergePlanNotice(title: "Today: 4 meetings, 3 will record"))
+    }
+
     /// The Live Activity's Mark: ★ in the open conversation, opening one if none is open.
     func testMarkGoesIntoTheOpenConversationOrOpensOne() async throws {
         let c = make()
@@ -567,6 +595,17 @@ final class AlwaysOnPurgeTests: XCTestCase {
                        "an explicit choice deletes every old conversation")
         XCTAssertTrue(SpacePrune.alwaysOnKeepDue(meetings: [untouched], now: now.addingTimeInterval(-11 * 86_400), keep: "unused_90").isEmpty,
                       "not yet 90 days old")
+        // Used in Your day is opened, which syncs: the Mac keeps it too
+        XCTAssertNotNil(inYourDay.openedAt)
+        XCTAssertTrue(SpacePrune.alwaysOnKeepDue(meetings: [inYourDay], now: now, keep: "unused_90").isEmpty, "without this device's Your day")
+
+        // Opened on the Mac: kept here; the earliest time wins, none never clears it
+        XCTAssertTrue(SyncEngine.mergeOpened(SyncIDs.ms(now.addingTimeInterval(-50 * 86_400)), into: untouched))
+        XCTAssertTrue(SpacePrune.alwaysOnKeepDue(meetings: [untouched], now: now, keep: "unused_90").isEmpty)
+        XCTAssertFalse(SyncEngine.mergeOpened(SyncIDs.ms(now), into: untouched), "later")
+        XCTAssertFalse(SyncEngine.mergeOpened(nil, into: untouched), "none")
+        XCTAssertTrue(SyncEngine.mergeOpened(SyncIDs.ms(now.addingTimeInterval(-60 * 86_400)), into: untouched), "earlier")
+        XCTAssertEqual(untouched.openedAt.map(SyncIDs.ms), SyncIDs.ms(now.addingTimeInterval(-60 * 86_400)))
     }
 
     func testDayNotePurgeRemovesItWholeAndKeepsTheMarker() throws {

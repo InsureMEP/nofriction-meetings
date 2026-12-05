@@ -132,6 +132,14 @@ enum DayNoteStore {
     @discardableResult
     static func save(day: String, markdown: String, modelUsed: String?, sources: [UUID], context: ModelContext) throws -> DayNote {
         let ids = sources.map(\.uuidString)
+        // Used in a Your day counts as opened: "90 days if unused" keeps the
+        // conversation, and `openedAt` syncs, so on the Mac too
+        for id in sources {
+            if let m = (try? context.fetch(FetchDescriptor<Meeting>(predicate: #Predicate { $0.id == id })))?.first,
+               m.isAlwaysOn, m.openedAt == nil {
+                m.openedAt = .now
+            }
+        }
         if let existing = note(day: day, context: context) {
             existing.markdown = markdown
             existing.modelUsed = modelUsed

@@ -194,6 +194,9 @@ struct RecordingItem: Equatable, Sendable {
     var modified: Int64
     /// `today` | `up_next` | `always_on`; nil = the owner. Older versions ignore it.
     var startedBy: String? = nil
+    /// First opened, or used in a Your day, on any device (ms): "90 days if
+    /// unused" keeps it everywhere. Earliest wins; never cleared. Older versions ignore it.
+    var opened: Int64? = nil
 }
 
 /// A Today plan item (docs/AUTO_RECORDING.md §9): the stored snake_case
@@ -403,6 +406,7 @@ enum SyncItem: Equatable, Sendable {
             }))
             o.set("mod", r.modified)
             o.set("startedBy", r.startedBy)
+            o.set("opened", r.opened)
         case .line(let l):
             o.set("k", "line"); o.set("id", l.id); o.set("rec", l.rec); o.set("text", l.text); o.set("at", l.at)
             o.set("dur", l.dur); o.set("speaker", l.speaker); o.set("src", l.src)
@@ -452,7 +456,7 @@ enum SyncItem: Equatable, Sendable {
             self = .recording(RecordingItem(id: try s("id"), title: try s("title"), started: try i("started"), ended: j["ended"]?.int,
                                             kind: try s("kind"), notebook: j["notebook"]?.string, planned: j["planned"]?.int,
                                             cal: j["cal"].map(SyncCalendar.init(json:)), people: people, modified: try i("mod"),
-                                            startedBy: j["startedBy"]?.string))
+                                            startedBy: j["startedBy"]?.string, opened: j["opened"]?.int))
         case "line":
             self = .line(LineItem(id: try s("id"), rec: try s("rec"), text: try s("text"), at: try i("at"), dur: j["dur"]?.int,
                                   speaker: j["speaker"]?.string, src: j["src"]?.string))

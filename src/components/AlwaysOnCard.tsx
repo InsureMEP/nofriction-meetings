@@ -107,12 +107,13 @@ export function AlwaysOnCard() {
     const heard = useHeard(!!view?.enabled);
 
     const turnOn = useCallback(
-        async (accepted: boolean) => {
+        async (accepted: boolean, loginError: string | null = null) => {
             setBusy(true);
             setError(null);
             try {
                 setView(await alwaysOnApi.set(true, accepted));
                 setNotice(false);
+                if (loginError) setError({ text: loginError, download: false });
             } catch (e) {
                 const why = alwaysOnError(e);
                 if (why.notice) setNotice(true);
@@ -187,7 +188,7 @@ export function AlwaysOnCard() {
             text={ALWAYS_ON_NOTICE}
             busy={busy}
             loginOption
-            onContinue={() => void turnOn(true)}
+            onContinue={(loginError) => void turnOn(true, loginError)}
             onNotNow={() => setNotice(false)}
         />
     );

@@ -77,6 +77,7 @@ fn rec_item(id: &str, title: &str, modified: i64) -> p::RecordingItem {
         people: vec![p::PersonEntry { email: "ana@example.com".into(), name: Some("Ana".into()), role: "organizer".into() }],
         modified,
         started_by: None,
+        opened: None,
     }
 }
 
@@ -998,7 +999,7 @@ fn golden_messages() -> Vec<(&'static str, Msg)> {
                 phase: Phase::Changes,
                 items: vec![
                     Item::Recording(rec_item(REC, "Lecture — \"Cells\" / 1", 1_760_000_999_000)),
-                    Item::Recording(p::RecordingItem { id: uid(0x13), title: "Untitled".into(), started: 1, ended: None, kind: "meeting".into(), notebook: None, planned: None, cal: None, people: vec![], modified: 2, started_by: None }),
+                    Item::Recording(p::RecordingItem { id: uid(0x13), title: "Untitled".into(), started: 1, ended: None, kind: "meeting".into(), notebook: None, planned: None, cal: None, people: vec![], modified: 2, started_by: None, opened: None }),
                     Item::Line(p::LineItem { id: uid(0x14), rec: REC.into(), text: "Café ünïcödé 日本語 \"quoted\"\ttab".into(), at: 1_760_000_001_000, dur: Some(2500), speaker: Some("Ana".into()), src: Some("screen".into()) }),
                     Item::Notes(p::NotesItem { rec: REC.into(), md: "**Summary**\nCells divide.\n\n**Action items**\n• Read ch. 4".into(), made: 1_760_000_700_000, stale: true, modified: 1_760_000_700_001 }),
                     Item::Mark(p::MarkItem { id: uid(0x15), rec: REC.into(), at: 1_760_000_100_000, kind: "test".into(), note: Some("on the exam".into()), created: 1_760_000_100_001, modified: 1_760_000_100_002 }),
@@ -1100,6 +1101,7 @@ fn golden_messages() -> Vec<(&'static str, Msg)> {
                         people: vec![],
                         modified: 1_796_311_200_001,
                         started_by: Some("always_on".into()),
+                        opened: Some(1_796_320_000_000),
                     }),
                 ],
                 last: true,
@@ -1762,6 +1764,63 @@ async fn who_started_a_recording_travels() {
     assert_eq!(f.db.get_meeting(&a).await.unwrap().unwrap().started_by.as_deref(), Some("always_on"));
 }
 
+/// "90 days if unused" (docs/AUTO_RECORDING.md §5.5): an Always on
+/// conversation opened (or used in Your day) on the iPhone is kept by the
+/// Mac's sweep too; the earliest time wins and nothing clears it.
+#[tokio::test]
+async fn opened_on_the_other_device_keeps_it_here() {
+    let f = setup().await;
+    let a = uid(0xa4);
+    let start = p::ms(chrono::Utc::now() - chrono::Duration::days(100));
+    let conv = |opened: Option<i64>, modified: i64| p::RecordingItem {
+        started: start,
+        ended: Some(start + 600_000),
+        kind: "personal".into(),
+        notebook: Some("Always on".into()),
+        planned: None,
+        cal: None,
+        people: vec![],
+        started_by: Some("always_on".into()),
+        opened,
+        ..rec_item(&a, "Conversation", modified)
+    };
+    async fn opened_at(f: &Fx, id: &str) -> Option<i64> {
+        let s: Option<String> = sqlx::query_scalar("SELECT opened_at FROM meetings WHERE id = ?").bind(id).fetch_one(f.pool()).await.unwrap();
+        s.as_deref().and_then(p::parse_time_ms)
+    }
+    async fn due(f: &Fx) -> usize {
+        crate::always_on::retention::older_than(f.pool(), chrono::Utc::now() - chrono::Duration::days(90), true).await.unwrap().len()
+    }
+
+    store::apply(f.pool(), &f.env, PHONE, &tk(), vec![Item::Recording(conv(None, 5))]).await;
+    assert_eq!(due(&f).await, 1, "never opened anywhere: the sweep deletes it");
+    store::apply(f.pool(), &f.env, PHONE, &tk(), vec![Item::Recording(conv(Some(start + 900_000), 6))]).await;
+    assert_eq!(opened_at(&f, &a).await, Some(start + 900_000));
+    assert_eq!(due(&f).await, 0, "opened on the iPhone: kept on the Mac");
+    store::apply(
+        f.pool(),
+        &f.env,
+        PHONE,
+        &tk(),
+        vec![Item::Recording(conv(Some(start + 2_000_000), 7)), Item::Recording(conv(None, 8))],
+    )
+    .await;
+    assert_eq!(opened_at(&f, &a).await, Some(start + 900_000), "a later time or none doesn't replace it");
+
+    // Changed here since: ours wins, but the iPhone's earlier open still
+    // merges, and goes back out as a change of ours
+    sqlx::query("UPDATE meetings SET title = 'Renamed' WHERE id = ?").bind(&a).execute(f.pool()).await.unwrap();
+    let since = store::current_seq(f.pool()).await.unwrap();
+    store::apply(f.pool(), &f.env, PHONE, &tk(), vec![Item::Recording(conv(Some(start + 300_000), 9))]).await;
+    assert_eq!(f.db.get_meeting(&a).await.unwrap().unwrap().title, "Renamed");
+    assert_eq!(opened_at(&f, &a).await, Some(start + 300_000));
+    let (out, _) = store::collect(f.pool(), PHONE, since, &tk()).await.unwrap();
+    assert!(
+        out.iter().any(|i| matches!(i, Item::Recording(r) if r.id == a && r.title == "Renamed" && r.opened == Some(start + 300_000))),
+        "{:?}",
+        out
+    );
+}
 #[test]
 fn older_parsers_and_newer_kinds() {
     // An older version's recording (no startedBy field) reads a new one

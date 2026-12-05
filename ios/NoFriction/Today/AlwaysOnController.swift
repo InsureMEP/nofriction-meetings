@@ -136,6 +136,10 @@ final class AlwaysOnController {
         var partSeconds: Double = PartWriter.partSeconds
         var defaults: UserDefaults = .standard
         var tickInterval: Duration = .seconds(5)
+        /// Remove a pending local notification
+        var cancelNotification: @MainActor (_ id: String) -> Void = {
+            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [$0])
+        }
 
         static func live() -> Env {
             Env(makeCapture: { AudioCapture() },
@@ -255,6 +259,7 @@ final class AlwaysOnController {
         if (try? QuietHours.contains(quietHours, now: env.now(), timeZone: env.timeZone())) == true { throw AlwaysOnError.quietHours }
         guard await env.requestMicrophone() else { throw AlwaysOnError.micDenied }
         env.defaults.set(true, forKey: Keys.enabled)
+        quietHoursChanged()
         try start()
     }
 
@@ -365,6 +370,15 @@ final class AlwaysOnController {
         guard at > 0, Date(timeIntervalSince1970: at) > env.now() else { return false }
         env.notify(Self.quietOverID, title, "Tap to turn Always on back on.", Date(timeIntervalSince1970: at))
         return true
+    }
+
+    /// Always on is back on, or quiet hours were changed: the pending
+    /// "Quiet hours are over" reminder no longer applies, so it goes and the
+    /// morning plan posts its own notice again.
+    func quietHoursChanged() {
+        guard env.defaults.double(forKey: Keys.quietOverAt) > 0 else { return }
+        env.defaults.removeObject(forKey: Keys.quietOverAt)
+        env.cancelNotification(Self.quietOverID)
     }
 
     // MARK: Recordings take the microphone

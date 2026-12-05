@@ -60,7 +60,7 @@ The full briefs he answered are in
 | D7 | Screens | **A.** Per meeting: None / Whole screen / Meeting window. Default **Meeting window** when the event has a call link, else **None**. **Screenshots only, no screen video** |
 | D8 | Mac Always on | **A.** Microphone only, live Whisper, split into Personal recordings after 10 minutes with nobody talking (and at midnight); a recording takes over and Always on resumes after; keeps going with the screen locked; stops when the Mac sleeps and resumes on wake; pauses on battery below 20% |
 | D9 | Watch Always on | **A.** Rolling 5-minute parts sent while recording; the iPhone transcribes each as it arrives. **A hardware spike comes first** (§13.1) |
-| D10 | iPhone/iPad Always on, retention | **A.** Included. Always on audio is kept 7 days, then only the transcript. Transcripts are kept **forever** by default, with a **Keep Always on for** setting. **Amended 2026-12-04 (Casey, Fadell audit: 1b):** the default of Keep Always on for is **90 days if unused**: Always on conversations older than 90 days that were never opened, marked, typed into or used in Your day are deleted; touched ones are kept. "Opened" is tracked on each device and not synced. Existing installs that never chose a value get the new default. The explicit choices are unchanged (§5.5) |
+| D10 | iPhone/iPad Always on, retention | **A.** Included. Always on audio is kept 7 days, then only the transcript. Transcripts are kept **forever** by default, with a **Keep Always on for** setting. **Amended 2026-12-04 (Casey, Fadell audit: 1b):** the default of Keep Always on for is **90 days if unused**: Always on conversations older than 90 days that were never opened, marked, typed into or used in Your day are deleted; touched ones are kept. "Opened" (and used in a Your day) syncs with the recording, so a conversation touched on one device is kept on the other. Existing installs that never chose a value get the new default. The explicit choices are unchanged (§5.5) |
 | D11 | Free and Pro | **A.** Today and Always on are free; AI over them is Pro |
 | D12 | How it fits what exists | **A.** Today replaces the calendar part of **Record by itself**; automatic stop always runs for recordings Today started, with a hard stop at the event's end + 30 minutes; no time limit; type and notebook from the last recording with that title or series; Always on yields to any recording; marks, typed notes, sync and Delete/Strike unchanged |
 | E1 | Standing rules | **Add** |
@@ -383,8 +383,11 @@ on your Mac (synced items, E2).
   was never written, so existing installs get it; a saved Forever stays
   Forever. **90 days if unused** deletes Always on recordings older than
   90 days that were never opened, marked (a typed note is a mark) or used
-  in a Your day. "Opened" is recorded on each device (Mac
-  `meetings.opened_at`, iPhone `Meeting.openedAt`) and is not synced. The
+  in a Your day. "Opened" (Mac `meetings.opened_at`, iPhone
+  `Meeting.openedAt`) is set when the conversation is first opened or
+  used in a Your day, and syncs with the recording (`opened`, earliest
+  wins, never cleared), so a conversation touched on one device is kept by
+  the other device's sweep too; marks sync as marks. The
   explicit choices delete every Always on recording older than that (a Delete, with the
   full purge; with sync, the other device deletes them too, and the
   confirmation says so). It runs when chosen (after a confirmation with the

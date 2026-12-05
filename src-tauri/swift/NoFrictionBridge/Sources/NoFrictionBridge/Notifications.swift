@@ -109,7 +109,9 @@ private let nfStartedLock = NSLock()
 /// Post a "recording started" notification with a Copy recording notice
 /// action (`actionTitle`). `cb(nil, "{\"action\":\"copy-notice\"}")` runs on
 /// the main thread when the action is chosen. Returns false when it can't
-/// post here (not a bundled .app); the caller then posts as usual.
+/// post here (not a bundled .app); the caller then posts as usual. If macOS
+/// refuses it later, `cb(nil, {"action":"failed","title":…,"body":…})` so
+/// the caller can post it as usual then.
 @_cdecl("nf_notify_with_copy")
 public func nf_notify_with_copy(
     _ titlePtr: UnsafePointer<CChar>?,
@@ -146,9 +148,13 @@ public func nf_notify_with_copy(
     content.categoryIdentifier = nfStartedCategory
     let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
     center.add(request) { error in
-        if let error {
-            NSLog("noFriction: couldn't post a start notification (%@)", error.localizedDescription)
-        }
+        guard let error else { return }
+        NSLog("noFriction: couldn't post a start notification (%@)", error.localizedDescription)
+        // The start notice must still appear: Rust posts it the usual way
+        let payload: [String: String] = ["action": "failed", "title": title, "body": body]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload),
+              let json = String(data: data, encoding: .utf8) else { return }
+        json.withCString { cb(nil, $0) }
     }
     return true
 }

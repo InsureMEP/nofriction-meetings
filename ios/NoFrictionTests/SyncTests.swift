@@ -79,6 +79,8 @@ final class SyncWireTests: XCTestCase {
               case .recording(let r1) = recs[0], case .recording(let r2) = recs[1] else { return XCTFail("recordings") }
         XCTAssertEqual(r1.startedBy, "today")
         XCTAssertEqual(r2.startedBy, "always_on")
+        XCTAssertNil(r1.opened)
+        XCTAssertEqual(r2.opened, 1_796_320_000_000, "opened travels (90 days if unused)")
         guard case .hello(_, _, let caps) = try SyncMessage.decode(try fixture("hello_today")),
               case .welcome(_, _, let macCaps) = try SyncMessage.decode(try fixture("welcome_today")),
               case .hello(_, _, let none) = try SyncMessage.decode(try fixture("hello")) else { return XCTFail("caps") }
@@ -543,6 +545,10 @@ final class SyncEngineTests: XCTestCase {
         try context.save()
         guard case .recording(let out) = engine.recordingItem(m, modified: 1) else { return XCTFail() }
         XCTAssertEqual(out.startedBy, "always_on")
+        XCTAssertNil(out.opened)
+        m.openedAt = Date(timeIntervalSince1970: 1_796_320_000)
+        guard case .recording(let opened) = engine.recordingItem(m, modified: 1) else { return XCTFail() }
+        XCTAssertEqual(opened.opened, 1_796_320_000_000, "opened on this iPhone goes to the Mac")
         let rec = "7c1e1b2a-3f4d-4e5f-8a9b-0c1d2e3f4a5b"
         let item = RecordingItem(id: rec, title: "Design review", started: 1, ended: nil, kind: "meeting", notebook: nil, planned: nil,
                                  cal: nil, people: [], modified: 2, startedBy: "today")
