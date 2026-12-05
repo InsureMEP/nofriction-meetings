@@ -250,6 +250,37 @@ final class AlwaysOnControllerTests: XCTestCase {
         XCTAssertNil(c.conversationID)
     }
 
+    func testDeletingRightAfterAPartRotatesDropsThatPartToo() async throws {
+        let c = make()
+        try await c.turnOn(noticeAccepted: true)
+        try await waitForTranscriber(1)
+        say(c, "The vendor call moved to Wednesday at ten.", at: 10, base: 0)
+        let deleted = try XCTUnwrap(try context.fetch(FetchDescriptor<Meeting>()).first)
+        let deletedID = deleted.id
+        XCTAssertEqual(deleted.audioParts.map { ($0.file as NSString).lastPathComponent }, ["p0.m4a"])
+        // The 5-minute rotation: p1 is being written, outside its range
+        capture.heard = 300
+        capture.rotatePart()
+        let rotated = try XCTUnwrap(c.partFilesOnDisk.last)
+        XCTAssertEqual((rotated as NSString).lastPathComponent, "p1.m4a")
+        capture.heard = 312
+        now = t0.addingTimeInterval(312)
+        RecordingDeletion.delete(deleted, context: context, redactions: nil, screenCapture: nil)
+        XCTAssertNil(c.conversationID)
+        // p1 holds the deleted conversation's tail: it goes too
+        XCTAssertFalse(exists(rotated), "the part written since the rotation is removed")
+        XCTAssertEqual(c.partFilesOnDisk.map { ($0 as NSString).lastPathComponent }, ["p2.m4a"], "a new part is being written")
+        // A line said before the Delete goes with it
+        say(c, "And the budget is final.", at: 305, base: 0)
+        XCTAssertEqual(try context.fetch(FetchDescriptor<Meeting>()).count, 0)
+        // The next kept line opens a new conversation, in the new part only
+        say(c, "Let's pick the venue for the offsite.", at: 330, base: 0)
+        let next = try XCTUnwrap(try context.fetch(FetchDescriptor<Meeting>()).first)
+        XCTAssertNotEqual(next.id, deletedID)
+        XCTAssertEqual(next.audioParts.map { ($0.file as NSString).lastPathComponent }, ["p2.m4a"])
+        XCTAssertEqual(next.orderedSegments.first?.audioOffset ?? -1, 18, accuracy: 0.001, "seconds into its own audio")
+    }
+
     func testAnInterruptionThatCantResumeStopsAndSaysSo() async throws {
         let c = make()
         try await c.turnOn(noticeAccepted: true)

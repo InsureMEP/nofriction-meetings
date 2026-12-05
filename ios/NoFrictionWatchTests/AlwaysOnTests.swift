@@ -275,8 +275,6 @@ final class AlwaysOnTransferTests: XCTestCase {
     }
 }
 
-/// The transfer contract additions (§8.2): `v` stays 1, every key is
-/// optional, and what a first-version iPhone parser reads is unchanged.
 /// §8.1: Discreet works for Always on as it does for recordings.
 @MainActor
 final class AlwaysOnDiscreetTests: XCTestCase {
@@ -324,6 +322,8 @@ final class AlwaysOnDiscreetTests: XCTestCase {
     }
 }
 
+/// The transfer contract additions (§8.2): `v` stays 1, every key is
+/// optional, and what a first-version iPhone parser reads is unchanged.
 final class WatchTransferAdditionsTests: XCTestCase {
     private let t0 = Date(timeIntervalSince1970: 1_790_000_000)
 

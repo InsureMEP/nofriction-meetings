@@ -666,8 +666,10 @@ final class AlwaysOnController {
     /// Recording `id` was deleted (its Delete, or the Mac's through Sync;
     /// `RecordingDeletion` calls this before removing its files). When it is
     /// the open conversation it is dropped without finishing: the part being
-    /// written is closed so the Delete removes all of its audio, lines said
-    /// before now are dropped, and the next kept line opens a new one.
+    /// written is always closed, a part past its range (opened by a rotation
+    /// since its last line, so holding its tail) is removed here, the Delete
+    /// removes the parts in its range, lines said before now are dropped,
+    /// and the next kept line opens a new one.
     func forget(_ id: UUID) {
         guard let conversation = open, conversation.meetingID == id else { return }
         open = nil
@@ -675,7 +677,12 @@ final class AlwaysOnController {
         clock.forget(id.uuidString)
         forgotAt = env.now()
         if current?.conversation?.id == id { current?.conversation = nil }
-        if openPart.map({ $0 <= conversation.lastPart }) == true { capture?.rotatePart() }
+        if openPart != nil { capture?.rotatePart() }
+        // Parts past its range hold its tail: removed now
+        for i in parts.keys where i > conversation.lastPart && i != openPart && parts[i]?.closedAt != nil {
+            if let part = parts[i] { try? FileManager.default.removeItem(at: env.audioDirectory.appending(path: part.file)) }
+            parts[i] = nil
+        }
         // Its parts are the recording's: the Delete removes them
         for i in conversation.firstPart...conversation.lastPart { parts[i] = nil }
     }
