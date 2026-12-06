@@ -11,6 +11,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 On `main`, not in a build yet.
 
+## [Mac 4.3.0 (52) · iPhone and iPad 2.2.0 (17)] - 2026-12-06
+
+Today and Always on on the Mac, iPhone, iPad and Apple Watch
+(docs/AUTO_RECORDING.md), with the Fadell audit fixes
+(docs/design/FADELL_AUDIT_AUTO_RECORDING.md) and the Lessons fixes. For
+internal TestFlight only: not submitted for review until the device checks
+in docs/LAUNCH_CHECKLIST.md pass. The build numbers are the ones the
+release scripts take next; see docs/RELEASE_STATUS.md for the upload state.
+
 ### Added
 - **Today (Mac, iPhone, iPad, Apple Watch).** Once a day, the first time
   noFriction runs or comes to the front, it reads your calendar and lists
@@ -76,6 +85,20 @@ On `main`, not in a build yet.
 - **Always on (iPhone)**: deleting a conversation right after its audio
   moved to a new 5-minute part also removes that part, so the next
   conversation no longer carries the deleted audio.
+- **Lessons checkpoints count each question once (Mac).** A checkpoint
+  submission that repeats one correct answer for every slot no longer
+  passes at 100%; each question is graded once, and the score is still out
+  of at least the checkpoint's `presentCount` questions.
+- **Lessons trainer results are announced (Mac).** The adaptive trainer's
+  Correct / Not quite verdict now reads out through a `role="status"`
+  region, like checkpoint and exam results (WCAG 4.1.3).
+- **Lessons final exam unlocks only on graded checkpoints (Mac).** Saving
+  lesson progress can no longer mark a checkpoint passed or raise its best
+  score; only a checkpoint graded in Rust sets them, so the exam and
+  certificate can't be unlocked without passing all checkpoints. The
+  placement diagnostic likewise grades each question once, with unanswered
+  questions wrong, so a repeated correct answer can't mark a concept
+  mastered.
 
 ## [Mac 4.2.0 (51) · iPhone and iPad 2.1.0 (16)] - 2026-11-24
 
@@ -395,19 +418,6 @@ On the Mac, unless marked.
 - Up next's usual length no longer creeps up. A recording that stopped at
   its 60-minute limit ends a second or two after the hour; counted as 61
   minutes it was offered as 90 the next time, then with no limit.
-- **Lessons checkpoints count each question once.** A checkpoint submission
-  that repeats one correct answer for every slot no longer passes at 100%;
-  each question is graded once, and the score is still out of at least the
-  checkpoint's `presentCount` questions.
-- **Lessons trainer results are announced.** The adaptive trainer's
-  Correct / Not quite verdict now reads out through a `role="status"`
-  region, like checkpoint and exam results (WCAG 4.1.3).
-- **Lessons final exam unlocks only on graded checkpoints.** Saving lesson
-  progress can no longer mark a checkpoint passed or raise its best score;
-  only a checkpoint graded in Rust sets them, so the exam and certificate
-  can't be unlocked without passing all checkpoints. The placement
-  diagnostic likewise grades each question once, with unanswered questions
-  wrong, so a repeated correct answer can't mark a concept mastered.
 
 ## [Mac 3.9.0 (47) · iOS 1.1.0 (12)] - 2026-10-23
 
