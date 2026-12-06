@@ -398,8 +398,158 @@ with parts still on the way) / waiting to transcribe (hidden where
 WatchConnectivity isn't supported, e.g. iPad). The iPhone can't see the
 watch's own queue; the watch's Recordings page shows what it still has to send.
 
-## Testing
+## Always on (docs/AUTO_RECORDING.md §8)
+**Always on** keeps the watch's microphone on until it is turned off; the
+iPhone writes down each conversation, a few minutes behind. It is offered
+only when the iPhone app's application context has `caps` containing
+`"alwaysOn1"` (an older iPhone app wouldn't import parts whose recording
+never ends, so the watch never sends it one). The first time, the Always on
+notice (Continue / Not now).
 
+- **Start** only in the foreground: the **Always on** row in the Record
+  flow, the complication (it opens the app at a one-tap confirmation), or a
+  tap on an "Always on stopped" / "Quiet hours are over" notification.
+- **Recorder** (`Core/AlwaysOnRecorder.swift`): an `AVAudioEngine` input
+  tap writes `AVAudioFile`s in the watch format (AAC, mono, 16 kHz,
+  32 kbit/s). Every 5 minutes of audio the file is closed and the next one
+  opened on the audio thread, without stopping the engine (watchOS doesn't
+  let an app start recording from the background). Battery monitoring is on
+  while it runs.
+- **State machine** (`Core/AlwaysOnStateMachine.swift`, pure, tested):
+  `off → listening(part n) → listening(part n+1) … → stopped(reason)`.
+  Reasons: Turn off, a call or Siri, battery under 15%, more than 24 hours
+  of parts waiting for the iPhone or under 500 MB free, quiet hours (from
+  the iPhone), watchOS ending the app (found at the next launch). Every stop
+  closes the current part as the session's last one, so nothing heard before
+  it is lost. A stop other than Turn off shows its reason, buzzes and posts a
+  notification; starting again takes a tap (§15). Quiet hours also post
+  "Quiet hours are over" at their end.
+- **Screen**: "Always on · listening" with the time, **Mark** (★), and
+  **Turn off** in two steps. While Always on listens the Record button is
+  replaced by this screen (one microphone user at a time).
+- **Discreet** works as for recordings: with the Discreet switch on (the
+  remembered setting), Always on shows the Discreet screen (the faded logo;
+  a tap marks ★ and shows how long it has listened; touch and hold, or turn
+  the crown, then **Turn off Always on**) and uses light haptics.
+- **Sending**: each closed part is queued for the iPhone at once, while
+  listening continues; ordinary recordings still wait for Stop. A part is
+  deleted only after the iPhone's ack (the existing flow). A part with no
+  audio (a stop right after a rotation, or the part watchOS cut off) is
+  still sent, empty, so the iPhone's `seq` order never has a gap and it
+  learns the session ended.
+- **Transfer keys** (`ios/Shared/WatchTransfer.swift`, all optional, `v`
+  stays 1): `mode: "always_on"`, `sessionId` (= `recordingId`), `seq`
+  (= `part`), `partStart`, `partEnd`, `final`, `markers` (the marks made in
+  that part). `parts` is absent: a session is never imported as one
+  recording. An ordinary recording started from a watch Today item adds
+  `planItemId`.
+- **iPhone checks before it acks** (§12): `sessionId` a UUID, `seq` 0 to
+  100,000, `partStart < partEnd`, at most 6 minutes long, not more than
+  5 minutes in the future. A part that fails isn't stored or acknowledged
+  (it stays on the watch) and Settings → Apple Watch says "A part from your
+  watch couldn't be read".
+- **iPhone import** (`ios/NoFriction/Watch/AlwaysOnImporter.swift`): parts
+  move from the inbox to `Storage.audio/watch-always-on/<session>/p<seq>.m4a`
+  and are transcribed on the iPhone in `seq` order (a later part waits; a
+  duplicate is dropped). The lines feed `ConversationClock` on the parts' own
+  time, so late parts still split where the silences were. Each conversation
+  is an ordinary Personal recording in the **Always on** notebook; its audio
+  is its whole parts (`audioPartsJSON` while open, joined into one file when
+  it finishes). Parts no conversation needs are deleted. It runs after the
+  ordinary watch imports, never while the iPhone records or its own Always
+  on listens (one recognizer at a time). Delete and Strike work on a
+  conversation still in parts; deleting one that is still being made keeps
+  the rest of that stretch from being imported again.
+
+## Today on the watch (docs/AUTO_RECORDING.md §8.4, §8.5)
+- The iPhone's application context carries `todayPlan` (today's meetings
+  not on the Mac and not canceled, at most 40, titles cut to 80 characters:
+  `[id, title, start, end, recordOn, record, state]`) and `quietHours`. This
+  is the only place event titles reach the watch.
+- The **Today** page (after Recordings) lists them with an **On Apple
+  Watch** switch. Flipping it sends `transferUserInfo(["todayChange": [id,
+  recordOn]])`; the iPhone applies it as a change made by hand (On ticks the
+  meeting to record on the watch, Off moves it to the iPhone) and sends the
+  context again. The first time a meeting is on the watch, a card asks for
+  notification permission (**Continue**).
+- **Under Always on**, nothing is needed on the watch: the iPhone gives the
+  stretch of the conversation inside the meeting's time to the meeting
+  (title, attendees, type, notebook, `startedBy = today`), splitting the
+  conversation at the meeting's start and end; each side's audio is its whole
+  parts with the other side's stretch silenced. The watch gives a light
+  haptic and "Recording <title>" at the start.
+- **Otherwise** the watch schedules "<title> is starting" / "Tap to record
+  it." at start − 1 minute. The tap starts an ordinary recording with the
+  item's `planItemId` and a time limit at the event's end + 10 minutes (the
+  warning, +15 min and No limit work as usual). The iPhone links it to the
+  item on import, with the item's title, type and notebook.
+
+## Complication (docs/AUTO_RECORDING.md §8.6)
+- Target `NoFrictionWatchWidgets` (`com.nofriction.meetings.watchkitapp.widgets`),
+  embedded in the watch app, sharing the App Group
+  `group.com.nofriction.meetings.watch` with it. Families:
+  `accessoryCircular`, `accessoryCorner`, `accessoryRectangular`,
+  `accessoryInline`.
+- It shows Always on with a filled dot and "On", or "Off"; Rectangular adds
+  the next watch meeting's time ("Next 10:00"), never a title (the watch
+  face is public). A tap opens `nofriction-watch://always-on`.
+- The watch app writes the state to the App Group and calls
+  `WidgetCenter.shared.reloadAllTimelines()` whenever it changes. The
+  policy guard gives the extension the watch rule (no `URLSession`,
+  `URLRequest`, `NWConnection`, `SFSpeechRecognizer`, `SpeechAnalyzer`).
+
+## Always on hardware spike (docs/AUTO_RECORDING.md §13.1)
+**Result: not run yet.** On 2026-12-04 Casey confirmed himself: "skip
+confirmed" (the spike is skipped for this build; the primary design,
+AVAudioEngine with rotation in the background, is built and merged). The
+spike is a **release gate, not a merge gate**: it must pass on Casey's
+hardware before a build with watch Always on is released. If it fails, fall
+back to **D9 C, sending at Stop** (below). The `-NFWatchAlwaysOnSpike`
+harness stays in Debug builds. The full pre-release list is in
+[LAUNCH_CHECKLIST.md](LAUNCH_CHECKLIST.md) § "Today and Always on".
+
+How to run it:
+1. Build and install the **Debug** configuration of the `NoFriction` scheme
+   on the iPhone from Xcode (the watch app installs with it; Watch app →
+   Available Apps if automatic install is off). Open noFriction on the
+   iPhone once so it sends its context (`caps`).
+2. In Xcode, choose the `NoFrictionWatch` scheme, Edit Scheme → Run →
+   Arguments → add `-NFWatchAlwaysOnSpike`, choose the Apple Watch as the
+   destination, and Run. The watch app starts Always on at once (the notice
+   is skipped) and runs it for 60 minutes, then turns it off.
+3. Drop the wrist and leave the watch face showing for most of the hour.
+   For S5, call the iPhone once mid-run (on a second run, since a call ends
+   the run).
+4. Open Console on the Mac, select the watch, filter subsystem
+   `com.nofriction.meetings.watchkitapp`, category `AlwaysOnSpike`. It logs,
+   with no text: each part's `seq`, start and end, audio seconds and
+   `wallMinusAudio` (S1), each transfer handed off or failed and each ack
+   (S3), the battery at the start, every 5 minutes and at the end (S4), and
+   why it stopped (S5).
+5. On the iPhone, check the conversations in Recordings → Always on: the
+   audio of a part plays with speech (S0), every part is readable (S2).
+
+| # | Check | Pass |
+|---|---|---|
+| S0 | The engine's input node delivers microphone buffers (watchOS 10, Series 6 or later) | A part plays back with speech |
+| S1 | 60 min with the wrist down and the watch face showing | `wallMinusAudio` under 0.1 s at every part boundary |
+| S2 | A new part file is created in the background on rotation | Every part is readable |
+| S3 | `transferFile` delivers parts while recording continues | Every part acked within 10 min while in range |
+| S4 | Battery | Projected at least 6 hours from 100% to 15% |
+| S5 | A call mid-run | The part closes, the stop notification arrives, nothing before the call is lost |
+
+If it fails:
+- **S0**: `AlwaysOnRecorder` switches to `AVAudioRecorder` and rotates as
+  below.
+- **S1 or S2**: fall back to D9 C, sending at Stop: parts rotate only while
+  the app is in the foreground and at Stop, so the iPhone transcribes when
+  they arrive (possibly at the end of the session). The 6-minute part check
+  on the iPhone must then allow longer parts.
+- **S4**: the battery stop moves from 15% to 30%
+  (`AlwaysOnStateMachine.batteryStopBelow`) and the Always on notice states
+  the measured hours.
+
+## Testing
 ```bash
 cd ios && xcodegen generate
 # iPhone unit tests (include the watch import tests)
@@ -552,7 +702,12 @@ xcodebuild test -project NoFriction.xcodeproj -scheme NoFrictionWatch \
    recording appears in the iPhone app's Recordings tab. Discreet dims the
    watch screen while recording; the system microphone indicator still
    shows."
-6. **Listing / privacy:** mention Apple Watch in the description where
+6. **Complication (Always on):** App ID
+   **`com.nofriction.meetings.watchkitapp.widgets`**, and the App Group
+   **`group.com.nofriction.meetings.watch`** enabled on it and on
+   `com.nofriction.meetings.watchkitapp`. Manual signing passes its profile
+   as `NF_WATCH_WIDGETS_PROFILE_SPECIFIER`.
+7. **Listing / privacy:** mention Apple Watch in the description where
    appropriate. The App Privacy answers don't change: audio moves only between
    the user's own watch and iPhone; nothing is collected by the developer.
    Export compliance: `ITSAppUsesNonExemptEncryption = false` in both apps.
@@ -566,10 +721,13 @@ xcodebuild test -project NoFriction.xcodeproj -scheme NoFrictionWatch \
   Simulator), battery and transfer time for long recordings.
 - The acknowledgment round trip (`transferUserInfo` from the iPhone app,
   `didReceiveUserInfo` on the watch) needs real devices for the same reason.
-- A crash while actually recording loses the part being written. Rotating
-  to a new file every few minutes would cap that, but watchOS doesn't let an
-  app start recording from the background, so a rotation with the wrist down
-  would end the recording; it isn't done.
+- A crash while actually recording loses the part being written. Ordinary
+  recordings don't rotate files (a pause closes one). Always on rotates
+  inside one running `AVAudioEngine`, which never stops the microphone; that
+  it works with the wrist down is the §13.1 spike (not run yet).
+- Always on and Today on hardware: the §13.1 spike above, the complication
+  on a watch face, the Today notification tap starting a recording, the
+  haptic at a meeting's start under Always on, and quiet hours stopping it.
 - Signed archive/upload with the watch app (needs the portal steps above).
 - Student mode on hardware: whether watchOS plays the app's haptics (the
   time-limit warning, marks) while the app is in the background with the

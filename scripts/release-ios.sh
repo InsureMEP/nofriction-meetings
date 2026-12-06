@@ -26,17 +26,22 @@
 # DerivedData stays beside this checkout by default (no internal Xcode cache).
 # The build number is recorded only after a successful archive.
 # NF_IOS_PROFILE_UUID + NF_WATCH_PROFILE_UUID + NF_BROADCAST_PROFILE_UUID +
+# NF_WIDGETS_PROFILE_UUID + NF_WATCH_WIDGETS_PROFILE_UUID +
 # NF_IOS_SIGNING_IDENTITY select installed manual App Store profiles
-# (com.nofriction.meetings, com.nofriction.meetings.watchkitapp and
-# com.nofriction.meetings.broadcast) and the distribution certificate,
-# without portal provisioning changes. Automatic signing creates all three
-# profiles, and registers the App Group group.com.nofriction.meetings.
+# (com.nofriction.meetings, com.nofriction.meetings.watchkitapp,
+# com.nofriction.meetings.broadcast, com.nofriction.meetings.widgets and
+# com.nofriction.meetings.watchkitapp.widgets) and the distribution
+# certificate, without portal provisioning changes. Automatic signing creates
+# all five profiles, and registers the App Groups group.com.nofriction.meetings
+# and group.com.nofriction.meetings.watch.
 #
-# The Apple Watch app (Watch/NoFrictionWatch.app) and the screen-capture
-# broadcast extension (PlugIns/NoFrictionBroadcast.appex) are built, signed
-# and exported inside the iPhone app; the script checks each is embedded
-# with the same version/build (the extension also with the App Group) and
-# that the credential scan covered it.
+# The Apple Watch app (Watch/NoFrictionWatch.app) with its complication
+# (PlugIns/NoFrictionWatchWidgets.appex inside it), the screen-capture
+# broadcast extension (PlugIns/NoFrictionBroadcast.appex) and the Live
+# Activity / controls extension (PlugIns/NoFrictionWidgets.appex) are built,
+# signed and exported inside the iPhone app; the script checks each is
+# embedded with the same version/build (the extensions also with their App
+# Group) and that the credential scan covered it.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -54,7 +59,14 @@ WATCH_BUNDLE_ID="com.nofriction.meetings.watchkitapp"
 WATCH_APP_PATH="Watch/NoFrictionWatch.app"
 BROADCAST_BUNDLE_ID="com.nofriction.meetings.broadcast"
 BROADCAST_PATH="PlugIns/NoFrictionBroadcast.appex"
+# Live Activity and Control Center controls (docs/AUTO_RECORDING.md §7.6)
+WIDGETS_BUNDLE_ID="com.nofriction.meetings.widgets"
+WIDGETS_PATH="PlugIns/NoFrictionWidgets.appex"
+# The watch complication (docs/AUTO_RECORDING.md §8.6), inside the watch app
+WATCH_WIDGETS_BUNDLE_ID="com.nofriction.meetings.watchkitapp.widgets"
+WATCH_WIDGETS_PATH="$WATCH_APP_PATH/PlugIns/NoFrictionWatchWidgets.appex"
 APP_GROUP="group.com.nofriction.meetings"
+WATCH_APP_GROUP="group.com.nofriction.meetings.watch"
 AUDIT_PYTHON="${NF_AUDIT_PYTHON:-python3}"
 
 MODE="export"
@@ -62,7 +74,7 @@ for arg in "$@"; do
   case "$arg" in
     --check) MODE="check" ;;
     --upload) [[ $MODE == check ]] || MODE="upload" ;;
-    -h|--help) sed -n '2,39p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,44p' "$0"; exit 0 ;;
     *) echo "unknown option: $arg (see --help)" >&2; exit 2 ;;
   esac
 done
@@ -89,9 +101,14 @@ has_id PRODUCT_BUNDLE_IDENTIFIER "$BUNDLE_ID" && ok "bundle id $BUNDLE_ID" || er
 has_id PRODUCT_BUNDLE_IDENTIFIER "$WATCH_BUNDLE_ID" && ok "watch app bundle id $WATCH_BUNDLE_ID" || err "project.yml: watch app bundle id is not $WATCH_BUNDLE_ID"
 has_id WKCompanionAppBundleIdentifier "$BUNDLE_ID" && ok "watch companion $BUNDLE_ID" || err "project.yml: WKCompanionAppBundleIdentifier is not $BUNDLE_ID"
 has_id PRODUCT_BUNDLE_IDENTIFIER "$BROADCAST_BUNDLE_ID" && ok "broadcast extension bundle id $BROADCAST_BUNDLE_ID" || err "project.yml: broadcast extension bundle id is not $BROADCAST_BUNDLE_ID"
-# Screen capture: the app and the extension share the App Group (docs/SCREEN_CAPTURE_IOS.md)
-[[ "$(grep -c "com.apple.security.application-groups: \[$APP_GROUP\]" "$PROJECT_YML")" -eq 2 ]] \
-  && ok "App Group $APP_GROUP on the app and the broadcast extension" || err "project.yml: $APP_GROUP must be on both the app and the broadcast extension"
+has_id PRODUCT_BUNDLE_IDENTIFIER "$WIDGETS_BUNDLE_ID" && ok "widgets extension bundle id $WIDGETS_BUNDLE_ID" || err "project.yml: widgets extension bundle id is not $WIDGETS_BUNDLE_ID"
+has_id PRODUCT_BUNDLE_IDENTIFIER "$WATCH_WIDGETS_BUNDLE_ID" && ok "watch complication bundle id $WATCH_WIDGETS_BUNDLE_ID" || err "project.yml: watch complication bundle id is not $WATCH_WIDGETS_BUNDLE_ID"
+# Screen capture and the Live Activity: the app and both extensions share the App Group (docs/SCREEN_CAPTURE_IOS.md)
+[[ "$(grep -c "com.apple.security.application-groups: \[$APP_GROUP\]" "$PROJECT_YML")" -eq 3 ]] \
+  && ok "App Group $APP_GROUP on the app, the broadcast and the widgets extensions" || err "project.yml: $APP_GROUP must be on the app, the broadcast and the widgets extensions"
+# The complication reads the watch app's state from the watch App Group
+[[ "$(grep -c "com.apple.security.application-groups: \[$WATCH_APP_GROUP\]" "$PROJECT_YML")" -eq 2 ]] \
+  && ok "App Group $WATCH_APP_GROUP on the watch app and its complication" || err "project.yml: $WATCH_APP_GROUP must be on the watch app and its complication"
 grep -q "CODE_SIGN_STYLE: Automatic" "$PROJECT_YML" && ok "automatic signing" || err "project.yml: CODE_SIGN_STYLE is not Automatic"
 VERSION="$(sed -n 's/^ *MARKETING_VERSION: *"\{0,1\}\([0-9.]*\)"\{0,1\}.*/\1/p' "$PROJECT_YML" | head -1)"
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] && ok "version $VERSION" || err "project.yml: can't read MARKETING_VERSION"
@@ -162,9 +179,14 @@ if [[ -n "${NF_IOS_PROFILE_UUID:-}" ]]; then
   [[ -n "${NF_WATCH_PROFILE_UUID:-}" ]] || { echo "NF_WATCH_PROFILE_UUID required with NF_IOS_PROFILE_UUID (App Store profile for $WATCH_BUNDLE_ID)" >&2; exit 1; }
   # The broadcast extension too (App ID $BROADCAST_BUNDLE_ID with the App Group $APP_GROUP)
   [[ -n "${NF_BROADCAST_PROFILE_UUID:-}" ]] || { echo "NF_BROADCAST_PROFILE_UUID required with NF_IOS_PROFILE_UUID (App Store profile for $BROADCAST_BUNDLE_ID)" >&2; exit 1; }
+  # The Live Activity / controls extension (App ID $WIDGETS_BUNDLE_ID with the App Group $APP_GROUP)
+  [[ -n "${NF_WIDGETS_PROFILE_UUID:-}" ]] || { echo "NF_WIDGETS_PROFILE_UUID required with NF_IOS_PROFILE_UUID (App Store profile for $WIDGETS_BUNDLE_ID)" >&2; exit 1; }
+  # The watch complication (App ID $WATCH_WIDGETS_BUNDLE_ID with the App Group $WATCH_APP_GROUP)
+  [[ -n "${NF_WATCH_WIDGETS_PROFILE_UUID:-}" ]] || { echo "NF_WATCH_WIDGETS_PROFILE_UUID required with NF_IOS_PROFILE_UUID (App Store profile for $WATCH_WIDGETS_BUNDLE_ID)" >&2; exit 1; }
   # Per-target profiles: project.yml maps these to each target's PROVISIONING_PROFILE_SPECIFIER
   SIGNING=(CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="$TEAM_ID" NF_IOS_PROFILE_SPECIFIER="$NF_IOS_PROFILE_UUID"
            NF_WATCH_PROFILE_SPECIFIER="$NF_WATCH_PROFILE_UUID" NF_BROADCAST_PROFILE_SPECIFIER="$NF_BROADCAST_PROFILE_UUID"
+           NF_WIDGETS_PROFILE_SPECIFIER="$NF_WIDGETS_PROFILE_UUID" NF_WATCH_WIDGETS_PROFILE_SPECIFIER="$NF_WATCH_WIDGETS_PROFILE_UUID"
            CODE_SIGN_IDENTITY="$NF_IOS_SIGNING_IDENTITY")
 fi
 if [[ $have_asc == 1 ]]; then
@@ -229,6 +251,29 @@ for bundle in "$APP" "$BROADCAST"; do
 done
 ok "broadcast extension embedded: $BROADCAST_PATH ($BROADCAST_BUNDLE_ID $VERSION ($NEXT_BUILD)), signed with $APP_GROUP"
 
+# The WidgetKit extensions: the Live Activity / controls in the iPhone app and
+# the complication in the watch app. Embedded, same version/build, signed
+# with their App Group.
+check_widgets() {
+  local path="$1" want_id="$2" group="$3" what="$4"
+  local appex="$APP/$path"
+  [[ -d "$appex" ]] || { echo "==> $what missing from the archive: $path" >&2; exit 1; }
+  xpb() { /usr/libexec/PlistBuddy -c "Print :$1" "$appex/Info.plist" 2>/dev/null || true; }
+  [[ "$(xpb CFBundleIdentifier)" == "$want_id" ]] || { echo "==> $what bundle id is $(xpb CFBundleIdentifier)" >&2; exit 1; }
+  [[ "$(xpb NSExtension:NSExtensionPointIdentifier)" == "com.apple.widgetkit-extension" ]] \
+    || { echo "==> $what extension point is $(xpb NSExtension:NSExtensionPointIdentifier)" >&2; exit 1; }
+  [[ "$(xpb CFBundleShortVersionString)" == "$VERSION" && "$(xpb CFBundleVersion)" == "$NEXT_BUILD" ]] \
+    || { echo "==> $what version $(xpb CFBundleShortVersionString) ($(xpb CFBundleVersion)) != $VERSION ($NEXT_BUILD)" >&2; exit 1; }
+  codesign --verify --strict "$appex" || { echo "==> $what signature check failed" >&2; exit 1; }
+  codesign -d --entitlements - --xml "$appex" 2>/dev/null | grep -q "$group" \
+    || { echo "==> $what is not signed with the App Group $group" >&2; exit 1; }
+  ok "$what embedded: $path ($want_id $VERSION ($NEXT_BUILD)), signed with $group"
+}
+check_widgets "$WIDGETS_PATH" "$WIDGETS_BUNDLE_ID" "$APP_GROUP" "Widgets extension"
+check_widgets "$WATCH_WIDGETS_PATH" "$WATCH_WIDGETS_BUNDLE_ID" "$WATCH_APP_GROUP" "Watch complication"
+codesign -d --entitlements - --xml "$WATCH_APP" 2>/dev/null | grep -q "$WATCH_APP_GROUP" \
+  || { echo "==> The watch app is not signed with the App Group $WATCH_APP_GROUP" >&2; exit 1; }
+
 # Inspect the actual signed app (watch app included) before any export or
 # upload. The scan prints only redacted findings and fails closed on
 # incomplete inspection, including a missing or misidentified watch app.
@@ -236,6 +281,8 @@ ok "broadcast extension embedded: $BROADCAST_PATH ($BROADCAST_BUNDLE_ID $VERSION
   --artifact "$APP" \
   --require-embedded "$WATCH_APP_PATH=$WATCH_BUNDLE_ID" \
   --require-embedded "$BROADCAST_PATH=$BROADCAST_BUNDLE_ID" \
+  --require-embedded "$WIDGETS_PATH=$WIDGETS_BUNDLE_ID" \
+  --require-embedded "$WATCH_WIDGETS_PATH=$WATCH_WIDGETS_BUNDLE_ID" \
   --receipt "$OUT/credential-audit-$NEXT_BUILD.json" --reject-retired-services
 
 # The archive carries this build number now: record it (monotonic), keep project.yml in step
@@ -254,6 +301,8 @@ if [[ -n "${NF_IOS_PROFILE_UUID:-}" ]]; then
   /usr/libexec/PlistBuddy -c "Add :provisioningProfiles:$BUNDLE_ID string $NF_IOS_PROFILE_UUID" "$OPTIONS"
   /usr/libexec/PlistBuddy -c "Add :provisioningProfiles:$WATCH_BUNDLE_ID string $NF_WATCH_PROFILE_UUID" "$OPTIONS"
   /usr/libexec/PlistBuddy -c "Add :provisioningProfiles:$BROADCAST_BUNDLE_ID string $NF_BROADCAST_PROFILE_UUID" "$OPTIONS"
+  /usr/libexec/PlistBuddy -c "Add :provisioningProfiles:$WIDGETS_BUNDLE_ID string $NF_WIDGETS_PROFILE_UUID" "$OPTIONS"
+  /usr/libexec/PlistBuddy -c "Add :provisioningProfiles:$WATCH_WIDGETS_BUNDLE_ID string $NF_WATCH_WIDGETS_PROFILE_UUID" "$OPTIONS"
   /usr/libexec/PlistBuddy -c "Add :signingCertificate string $NF_IOS_SIGNING_IDENTITY" "$OPTIONS"
   EXPORT_PROVISIONING=()
 fi
@@ -279,6 +328,8 @@ if [[ $DEST != upload ]]; then
     --artifact "$EXPORT_DIR/noFriction.ipa" \
     --require-embedded "$WATCH_APP_PATH=$WATCH_BUNDLE_ID" \
     --require-embedded "$BROADCAST_PATH=$BROADCAST_BUNDLE_ID" \
+    --require-embedded "$WIDGETS_PATH=$WIDGETS_BUNDLE_ID" \
+    --require-embedded "$WATCH_WIDGETS_PATH=$WATCH_WIDGETS_BUNDLE_ID" \
     --receipt "$OUT/credential-audit-ipa-$NEXT_BUILD.json" --reject-retired-services
 fi
 

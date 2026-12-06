@@ -90,13 +90,14 @@ final class WatchRecorder: NSObject {
         let id = UUID()
         let now = clock()
         let url = store.beginRecording(id: id, startedAt: now, kind: options.kind, notebook: options.notebook,
-                                       plannedMinutes: options.limit.minutes)
+                                       plannedMinutes: options.limit.minutes, planItemID: options.planItemID)
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.record, mode: .default, options: [])
             try session.setActive(true)
             recorder = try Self.makeRecorder(url)
-            try machine.start(id: id, at: now, kind: options.kind, notebook: options.notebook, limit: options.limit)
+            try machine.start(id: id, at: now, kind: options.kind, notebook: options.notebook, limit: options.limit,
+                              planItemID: options.planItemID)
             discreet = options.discreet
             timeWarningVisible = false
             lastMark = nil

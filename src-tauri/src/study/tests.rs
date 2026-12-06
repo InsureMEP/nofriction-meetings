@@ -835,6 +835,13 @@ async fn background_work_waits_for_the_recording_to_stop() {
     assert_eq!(looks.load(Ordering::SeqCst), 4);
     // One that never stops: gives up at the limit and says so
     assert!(!wait_while(|| true, step, Duration::from_millis(5)).await);
+    // Back-to-back Always on conversations far past the limit: still waited
+    // for (not given up), then it goes ahead; a recording's wait still counts
+    let looks = AtomicU32::new(0);
+    let conversations = || (looks.fetch_add(1, Ordering::SeqCst) < 20).then_some(false);
+    assert!(wait_for_stop(conversations, step, Duration::from_millis(5)).await);
+    assert_eq!(looks.load(Ordering::SeqCst), 21);
+    assert!(!wait_for_stop(|| Some(true), step, Duration::from_millis(5)).await);
     // Before the app is up there is no recording to wait for
     assert!(!recording_now());
 }

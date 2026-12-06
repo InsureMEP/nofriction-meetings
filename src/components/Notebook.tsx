@@ -10,6 +10,7 @@ import { NOTEBOOKS_LABEL, RECORDING_KINDS, notebookPlaceholder, parseKind, type 
 import { listRecentNotebooks, setMeetingNotebook, setMeetingRecordingKind } from "../lib/timedRecording";
 import { notifyRecordingKind } from "../hooks/useRecordingKind";
 import { BookIcon, TagIcon } from "./icons";
+import { startedByLine } from "../lib/todayLogic";
 import "./TimedRecording.css";
 
 /** Recent notebooks, reloaded when `refreshKey` changes. */
@@ -179,7 +180,12 @@ export function RecordingTitleBlock({
     return (
         <header className="rec-title">
             <h2 className="rec-title__name">{meeting?.title ?? ""}</h2>
-            {meeting && <p className="rec-title__when">{formatWhen(meeting.started_at, meeting.duration_seconds)}</p>}
+            {meeting && (
+                <p className="rec-title__when">
+                    {formatWhen(meeting.started_at, meeting.duration_seconds)}
+                    {startedByLine(meeting.started_by) && ` · ${startedByLine(meeting.started_by)}`}
+                </p>
+            )}
             <div className="rec-title__rows">
                 <label className="rec-row" title="What this recording is. New notes and the Review guide follow it.">
                     <TagIcon size={14} />

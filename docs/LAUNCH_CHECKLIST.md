@@ -92,6 +92,36 @@ days.
 | ☐ | Mac: upload 3.6.0 build38. The signed `.pkg` was packaged and scanned on 2026-10-03 (`dist-mas/`), but **not uploaded**. `scripts/release-mas.sh --upload` needs the profile and the `AC_PASSWORD` keychain item or an API key. | Terminal, Transporter | Eng |
 | ☐ | Wait for processing; check the build has no missing-compliance warning (both set `ITSAppUsesNonExemptEncryption=false`). | App Store Connect → TestFlight | Eng |
 
+### Today and Always on: pre-release checks on real devices
+Release gates, not merge gates (Casey, 2026-12-04): the code is merged with
+simulator and unit evidence only; none of these has run on hardware yet.
+Run them on Casey's devices before a build with Today and Always on is
+released, and write each result here. Spec: docs/AUTO_RECORDING.md §13.1–13.4.
+| ✓ | Check | Pass / what to do if it fails | Who |
+|---|---|---|---|
+| ☐ | **Watch Always on spike S0–S5** (docs/WATCH_APP.md "Always on hardware spike"): engine input, 60 min wrist down, background rotation, transfer while recording, battery, a call mid-run. | The table there. If S1 or S2 fails: D9 C, send at Stop (the iPhone's 6-minute part check must allow longer parts). S0: `AVAudioRecorder`. S4: battery stop at 30%. | Owner |
+| ☐ | iPhone: the **Record** and **Always on** controls start from the Lock Screen without opening the app, and the Live Activity shows (§13.2.1). | Recording starts; Live Activity on the Lock Screen and Dynamic Island. | Owner |
+| ☐ | iPhone: a Today notification tap starts the item with no sheet (§13.2.2). | The meeting records. | Owner |
+| ☐ | iPhone: Always on for 4 hours with the screen locked (§13.2.3). | Memory flat; audio parts right. | Owner |
+| ☐ | iPhone: Always on yields to a Today item and resumes after it, no tap (§13.2.4). | Listens again after the meeting. | Owner |
+| ☐ | iPhone: a phone call during Always on in the background (§13.3). | Resumes by itself, or the stop + "Always on stopped for a call" notification ships; write which here. | Owner |
+| ☐ | Mac (App Store build): **Open at login** in Settings → Recording → Starting, and ticking **Also open noFriction when I log in** in the Today or Always on notice before **Continue** (§13.4.1). | The app opens at login; Today and Always on run. If the notice's tick doesn't register, the feature still turns on and "noFriction couldn't be set to open at login: …" shows on the Today or Always on card (in Settings, as a message): use the Settings row. | Owner |
+| ☐ | Watch: with Always on off, tap the complication (A-18). | noFriction opens on the watch and shows the Always on start confirmation. If it only opens the app: add `CFBundleURLTypes` for `nofriction-watch` to the watch app. | Owner |
+| ☐ | Mac DMG and App Store build: on an automatic start notification (Today and Record usual notebooks and calls by itself), click **Copy recording notice** (A-13). | The notice text is on the clipboard. If the button is missing, the bridge posted the plain notification: check the app is bundled and notifications are allowed. | Owner |
+| ☐ | iPhone: tap a Today start notification; then its **Copy recording notice** action on another item (A-5, A-13). | The tap starts the recording with one notification only and the Record screen says "Tell people you're recording."; the action starts the recording and the notice is on the clipboard. | Owner |
+| ☐ | iPhone: Always on stopped by quiet hours, plan made overnight in the background (A-5). | One notification at the end of quiet hours (e.g. 7 AM) with the plan's title and "Tap to turn Always on back on."; no separate plan notification. | Owner |
+| ☐ | iPhone: Live Activity under Always on, during a conversation; press **Mark** (A-17). | The Lock Screen shows "Listening" and the conversation's minutes; the mark is in the open conversation (or a new one). | Owner |
+| ☐ | Watch, paired with an iPhone running Today: the watch's Today page (A-9). | Lines read "Records on iPhone", "Not recording" or "Missed: <reason>" as on the iPhone. | Owner |
+| ☐ | Mac: **Pause for 1 hour** during Always on (A-11). | "Always on is paused until <time>"; it listens again by itself an hour later. | Owner |
+| ☐ | iPhone: during an Always on conversation, Delete it while still talking, then keep talking (review LOW 1). | The next conversation's audio starts after the Delete; none of the deleted talk plays in it. | Owner |
+| ☐ | Mac: a Zoom meeting and a Meet tab both found as **Meeting window** (§13.4.2). | Only that window is captured; otherwise the item says "Meeting window not found, used the whole screen". | Owner |
+| ☐ | Mac: Screen Recording off gives an audio-only recording and no prompt (§13.4.3). | "Screens are off" shown; no system prompt. | Owner |
+| ☐ | Mac: sleep and wake during Always on (§13.4.4). | The conversation finishes at its last line; listening resumes after wake. | Owner |
+| ☐ | Mac: battery below 20% pauses Always on (§13.4.5). | "Paused: battery low"; resumes at 25% or on power. | Owner |
+| ☐ | Mac: a Today start with the window closed (§13.4.6). | The meeting records by itself. | Owner |
+| ☐ | iOS: a signed archive with `scripts/release-ios.sh` (export, no upload; it records the next build number) passes the signature and App Group checks for the widgets extension and the watch complication. An unsigned archive (2026-12-04) passed the embedding, id, extension-point, version and nested `--require-embedded` scan checks; signing and App Groups can only be checked on a signed archive. | Every `ok` line, then "Exported". | Eng |
+| ☐ | Before reinstalling the app for these, no recording is running (CLAUDE.md, §13.4.7). | | Eng |
+
 ## 6. TestFlight: internal → external
 
 | ✓ | Task | Where | Who |

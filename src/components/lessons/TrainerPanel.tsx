@@ -156,6 +156,13 @@ function TrainerSession({
             </div>
             {error && <p className="quiz-feedback is-wrong">{error}</p>}
             {loading && <p className="lesson-card__meta">Finding the next drill…</p>}
+            <div className="lessons-sr-only" role="status" aria-live="polite">
+                {item && outcome
+                    ? outcome.correct
+                        ? "Correct"
+                        : `Not quite. The answer is ${item.answer} ${item.unit}`
+                    : ""}
+            </div>
             {exhausted && (
                 <div>
                     <p className="quiz-feedback is-correct">Nicely done — no more drills queued right now.</p>

@@ -19,6 +19,11 @@ struct CalendarEventInfo: Sendable, Equatable {
     var notes: String?
     var url: String?
     var participants: [Participant]
+    /// `calendarItemExternalIdentifier`: the same id on the Mac and the
+    /// iPhone (Today's event key, docs/AUTO_RECORDING.md §6.2)
+    var externalID: String? = nil
+    /// Your own `participantStatus` raw value, when you're on the invite
+    var selfStatus: Int? = nil
 
     /// Join link from the URL field, location or notes (Zoom/Meet/Teams/Webex).
     var meetingURL: String? {
@@ -37,6 +42,15 @@ struct CalendarEventInfo: Sendable, Equatable {
             .compactMap(\.url)
             .first { url in hosts.contains { url.host?.hasSuffix($0) == true } }?
             .absoluteString
+    }
+}
+
+extension CalendarEventInfo {
+    /// The event as Today's plan sees it (the other attendees, lowercased).
+    var planEvent: TodayPlan.Event {
+        TodayPlan.Event(eventID: id, externalID: externalID, title: title, start: start, end: end, allDay: isAllDay,
+                        meetingURL: meetingURL, selfStatus: selfStatus,
+                        attendees: participants.filter { !$0.isSelf }.map { .init(email: $0.email.lowercased(), name: $0.name) })
     }
 }
 
@@ -100,6 +114,16 @@ final class CalendarService {
         return store.events(matching: predicate).map(Self.info)
     }
 
+    /// Today's plan (docs/AUTO_RECORDING.md §5.1): every timed event that
+    /// starts or is still on in [start, end), by start time, at most `limit`;
+    /// `more` is how many didn't fit ("+N more in your calendar").
+    func timedEvents(from start: Date, to end: Date, limit: Int = TodayPlan.maxItems) -> (events: [CalendarEventInfo], more: Int) {
+        let timed = events(from: start, to: end)
+            .filter { !$0.isAllDay && $0.start < end && $0.end > start && $0.end > $0.start }
+            .sorted { $0.start != $1.start ? $0.start < $1.start : $0.id < $1.id }
+        return (Array(timed.prefix(limit)), max(0, timed.count - limit))
+    }
+
     /// Every event that is on now or starts within 15 minutes, best match
     /// first (`CalendarMatching.currentCandidates`). Never an all-day event.
     func currentEvents(at date: Date = .now) -> [CalendarEventInfo] {
@@ -142,7 +166,9 @@ final class CalendarService {
             location: event.location,
             notes: event.notes,
             url: event.url?.absoluteString,
-            participants: participants
+            participants: participants,
+            externalID: event.calendarItemExternalIdentifier.flatMap { $0.isEmpty ? nil : $0 },
+            selfStatus: (event.attendees ?? []).first(where: \.isCurrentUser).map { $0.participantStatus.rawValue }
         )
     }
 }

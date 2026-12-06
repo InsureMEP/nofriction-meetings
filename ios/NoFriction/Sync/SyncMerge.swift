@@ -146,3 +146,82 @@ enum SyncMerge {
         return t
     }
 }
+
+/// Today across devices (docs/AUTO_RECORDING.md §9): the merge of a plan
+/// item's two copies. Same rules as `autorecord.rs` (`merge_state`,
+/// `merge_synced`, `keeps_first`); `TodayFixtures/sync_merge.json` holds both.
+extension TodayPlan {
+    /// Plan items older than this many days are deleted on both devices
+    static let syncKeepDays = 30
+
+    /// Can `to` be reached from `from` by legal moves (`advance`)?
+    static func reachable(_ from: ItemState, _ to: ItemState) -> Bool {
+        var seen: Set<ItemState> = [from]
+        var next = [from]
+        while let s = next.popLast() {
+            for t in ItemState.allCases where (try? advance(s, to: t)) != nil && !seen.contains(t) {
+                if t == to { return true }
+                seen.insert(t)
+                next.append(t)
+            }
+        }
+        return false
+    }
+
+    /// Only forward: a state the other can't reach from is kept whatever
+    /// `mod` says; Recorded beats Missed; planned and canceled (each reaches
+    /// the other) go by the newer copy.
+    static func mergeState(_ local: ItemState, _ incoming: ItemState, incomingNewer: Bool) -> ItemState {
+        if local == incoming { return local }
+        if Set([local, incoming]) == [.recorded, .missed] { return .recorded }
+        switch (reachable(local, incoming), reachable(incoming, local)) {
+        case (true, false): return incoming
+        case (false, true): return local
+        default: return incomingNewer ? incoming : local
+        }
+    }
+
+    /// The other device's copy merged into ours: last writer wins by
+    /// `modifiedAt` (the iPhone's copy wins a tie: the iPhone passes false),
+    /// `state` only forward; the id and the calendar event id stay ours; a
+    /// recording link is never lost.
+    static func mergeSynced(_ local: Item, _ incoming: Item, incomingWinsTie: Bool) -> Item {
+        let newer = incoming.modifiedAt > local.modifiedAt || (incoming.modifiedAt == local.modifiedAt && incomingWinsTie)
+        var out = newer ? incoming : local
+        out.id = local.id
+        out.syncID = local.syncID
+        out.eventID = local.eventID
+        out.state = mergeState(local.state, incoming.state, incomingNewer: newer)
+        if out.state == incoming.state && out.state != local.state {
+            out.reason = incoming.reason
+        } else if out.state == local.state && out.state != incoming.state {
+            out.reason = local.reason
+        } else {
+            out.reason = newer ? incoming.reason : local.reason
+        }
+        out.meetingID = incoming.meetingID ?? local.meetingID
+        out.modifiedAt = max(local.modifiedAt, incoming.modifiedAt)
+        return out
+    }
+
+    /// Two items for one meeting (same day and event key, planned on both
+    /// devices before they synced): true if `a` stays and `b` becomes a
+    /// gone. The one set by hand, else the later, else the smaller sync id.
+    static func keepsFirst(_ a: Item, _ b: Item) -> Bool {
+        if a.userSet != b.userSet { return a.userSet }
+        if a.modifiedAt != b.modifiedAt { return a.modifiedAt > b.modifiedAt }
+        return (SyncIDs.wire(a.syncID) ?? a.syncID) <= (SyncIDs.wire(b.syncID) ?? b.syncID)
+    }
+
+    /// The first day kept (`YYYY-MM-DD`); days before it are pruned.
+    static func keepFromDay(_ today: String) -> String? {
+        let f = DateFormatter()
+        f.calendar = Calendar(identifier: .gregorian)
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(secondsFromGMT: 0)
+        f.dateFormat = "yyyy-MM-dd"
+        guard let d = f.date(from: today), f.string(from: d) == today,
+              let back = f.calendar.date(byAdding: .day, value: -syncKeepDays, to: d) else { return nil }
+        return f.string(from: back)
+    }
+}

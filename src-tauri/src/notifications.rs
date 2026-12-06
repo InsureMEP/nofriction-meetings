@@ -33,6 +33,12 @@ mod ffi {
     extern "C" {
         pub fn nf_notifications_request(ctx: *mut c_void, cb: Callback);
         pub fn nf_observe_app_activation(cb: Callback);
+        pub fn nf_notify_with_copy(
+            title: *const c_char,
+            body: *const c_char,
+            action_title: *const c_char,
+            cb: Callback,
+        ) -> bool;
     }
 }
 
@@ -135,6 +141,76 @@ pub fn post(app: &AppHandle, title: &str, body: &str) -> bool {
     }
 }
 
+/// The Copy recording notice action on the start notifications.
+#[cfg_attr(any(test, not(target_os = "macos")), allow(dead_code))]
+pub const COPY_NOTICE_ACTION: &str = "Copy recording notice";
+
+/// A recording started by itself (Today, Record by itself): posted with a
+/// Copy recording notice action through the Swift bridge; where the bridge
+/// can't post (not a bundled app), as `post`.
+pub fn post_started(app: &AppHandle, title: &str, body: &str) -> bool {
+    #[cfg(all(target_os = "macos", not(test)))]
+    {
+        use std::ffi::CString;
+        if let (Ok(t), Ok(b), Ok(a)) = (
+            CString::new(title),
+            CString::new(body),
+            CString::new(COPY_NOTICE_ACTION),
+        ) {
+            let _ = APP.set(app.clone());
+            if unsafe { ffi::nf_notify_with_copy(t.as_ptr(), b.as_ptr(), a.as_ptr(), on_started_event) } {
+                *LAST_POSTED.lock() = Some(Instant::now());
+                return true;
+            }
+        }
+    }
+    post(app, title, body)
+}
+
+/// What the bridge reports about a start notification: macOS refused it
+/// (`failed`, with its title and body: post it the usual way) or the Copy
+/// recording notice action was chosen.
+#[cfg_attr(any(test, not(target_os = "macos")), allow(dead_code))]
+#[derive(Debug, PartialEq)]
+enum StartedEvent {
+    Failed { title: String, body: String },
+    CopyNotice,
+}
+#[cfg_attr(any(test, not(target_os = "macos")), allow(dead_code))]
+fn started_event(json: &str) -> Option<StartedEvent> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    match v["action"].as_str()? {
+        "failed" => Some(StartedEvent::Failed {
+            title: v["title"].as_str()?.to_string(),
+            body: v["body"].as_str().unwrap_or_default().to_string(),
+        }),
+        "copy-notice" => Some(StartedEvent::CopyNotice),
+        _ => None,
+    }
+}
+#[cfg(all(target_os = "macos", not(test)))]
+extern "C" fn on_started_event(_ctx: *mut std::os::raw::c_void, json: *const std::os::raw::c_char) {
+    if json.is_null() {
+        return;
+    }
+    let s = unsafe { std::ffi::CStr::from_ptr(json) }.to_string_lossy().into_owned();
+    let (Some(event), Some(app)) = (started_event(&s), APP.get().cloned()) else { return };
+    tauri::async_runtime::spawn(async move {
+        match event {
+            StartedEvent::Failed { title, body } => {
+                if post(&app, &title, &body) {
+                    log::info!("🔔 Posted a start notification without Copy recording notice");
+                }
+            }
+            StartedEvent::CopyNotice => {
+                if let Err(e) = crate::commands::always_on::copy_notice_now(&app).await {
+                    log::warn!("🔔 Copy recording notice from a notification failed: {}", e);
+                }
+            }
+        }
+    });
+}
+
 /// Meeting-end countdown started while the window isn't focused.
 pub fn notify_meeting_end(app: &AppHandle, reason: &str, countdown_secs: i64) {
     if post(app, &meeting_end_title(countdown_secs), &meeting_end_body(reason)) {
@@ -159,5 +235,16 @@ mod tests {
             "No one has spoken for 3 min. Click to keep recording or stop now."
         );
         assert_eq!(meeting_end_body("  "), "No meeting activity detected. Click to keep recording or stop now.");
+    }
+    #[test]
+    fn bridge_start_events() {
+        assert_eq!(started_event(r#"{"action":"copy-notice"}"#), Some(StartedEvent::CopyNotice));
+        assert_eq!(
+            started_event(r#"{"action":"failed","title":"Recording Design review","body":"Tell people you're recording."}"#),
+            Some(StartedEvent::Failed { title: "Recording Design review".into(), body: "Tell people you're recording.".into() })
+        );
+        assert_eq!(started_event(r#"{"action":"failed"}"#), None, "nothing to post");
+        assert_eq!(started_event("{}"), None);
+        assert_eq!(started_event("not json"), None);
     }
 }

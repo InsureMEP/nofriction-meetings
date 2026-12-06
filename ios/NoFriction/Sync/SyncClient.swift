@@ -224,7 +224,7 @@ enum SyncSession {
 
         // Hello / challenge / auth
         let nonceP = SyncCrypto.random(32)
-        try await c.send(.hello(deviceID: SyncStore.deviceID, nonce: nonceP.base64EncodedString()))
+        try await c.send(.hello(deviceID: SyncStore.deviceID, nonce: nonceP.base64EncodedString(), caps: [SyncWire.capToday]))
         let (nonceM, proofM): (Data, Data)
         switch try await c.receive() {
         case .challenge(let n, let p):
@@ -238,7 +238,10 @@ enum SyncSession {
         }
         try await c.send(.auth(proof: SyncCrypto.phoneProof(secret: secret, nonceMac: nonceM, noncePhone: nonceP).base64EncodedString()))
         switch try await c.receive() {
-        case .welcome(_, let name): state.name = name
+        case .welcome(_, let name, let caps):
+            state.name = name
+            // Today's items go only to a Mac that syncs them (an older one fails a batch with them)
+            state.todaySync = caps.contains(SyncWire.capToday)
         case .error(let code, let message): throw SyncError.refused(code: code, message: message)
         default: throw SyncError.protocolError("expected welcome")
         }

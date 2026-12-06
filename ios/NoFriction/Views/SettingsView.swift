@@ -565,6 +565,8 @@ struct SettingsView: View {
                 AIEndpointSection(model: connect)
                 savedSection
                 recordingSection
+                // Today and Always on (docs/AUTO_RECORDING.md §5.1, §5.5)
+                TodaySettingsSection()
                 AppleWatchSection()
                 SyncSection()
                 SpaceSection()
@@ -777,7 +779,7 @@ struct SettingsView: View {
 struct AppleWatchSection: View {
     @Environment(PhoneWatchLink.self) private var link
     @Query(filter: #Predicate<Meeting> { $0.importState != nil }) private var importing: [Meeting]
-
+    @AppStorage(PhoneWatchLink.unreadablePartKey) private var unreadablePartAt: Double = 0
     var body: some View {
         if link.isSupported {
             Section {
@@ -793,6 +795,12 @@ struct AppleWatchSection: View {
                 }
                 LabeledContent("Waiting to transcribe", value: "\(importing.count)")
                     .accessibilityIdentifier("watch-pending")
+                // An Always on part that failed the checks stays on the watch (docs/AUTO_RECORDING.md §11)
+                if unreadablePartAt > 0 {
+                    Text("A part from your watch couldn't be read. It stays on the watch.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("watch-unreadable-part")
+                }
             } header: {
                 Text("Apple Watch")
             } footer: {

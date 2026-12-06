@@ -14,7 +14,7 @@ settings:
     DEVELOPMENT_TEAM: C7GCEESE2V
     CODE_SIGN_STYLE: Automatic
     SWIFT_VERSION: "5.10"
-    MARKETING_VERSION: "2.1.0"
+    MARKETING_VERSION: "2.2.0"
     CURRENT_PROJECT_VERSION: "16"
 
 targets:
@@ -39,11 +39,18 @@ targets:
       - target: NoFrictionBroadcast
         embed: true
         codeSign: true
+      # Live Activity and Control Center controls (docs/AUTO_RECORDING.md §7.6),
+      # embedded at noFriction.app/PlugIns/NoFrictionWidgets.appex
+      - target: NoFrictionWidgets
+        embed: true
+        codeSign: true
     # The App Group the broadcast extension leaves screens and app audio in
     entitlements:
       path: NoFriction/NoFriction.entitlements
       properties:
         com.apple.security.application-groups: [group.com.nofriction.meetings]
+        # Today's "<title> is starting" (docs/AUTO_RECORDING.md §7.3)
+        com.apple.developer.usernotifications.time-sensitive: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.nofriction.meetings   # same ID as the Mac app (Universal Purchase)
@@ -71,7 +78,12 @@ targets:
       properties:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
-        UIBackgroundModes: [audio]
+        # audio: a recording and Always on keep going with the screen locked;
+        # fetch: Today's plan at 04:00 (docs/AUTO_RECORDING.md §5.1)
+        UIBackgroundModes: [audio, fetch]
+        BGTaskSchedulerPermittedIdentifiers: [com.nofriction.meetings.today]
+        # The Live Activity while recording or Always on (§7.6)
+        NSSupportsLiveActivities: true
         ITSAppUsesNonExemptEncryption: false
         # Dark launch screen (no white flash before the first frame)
         UILaunchScreen:
@@ -118,6 +130,39 @@ targets:
           NSExtensionPrincipalClass: "$(PRODUCT_MODULE_NAME).SampleHandler"
           RPBroadcastProcessMode: RPBroadcastProcessModeSampleBuffer
 
+  # Live Activity and Control Center controls (docs/AUTO_RECORDING.md §7.6):
+  # draws the Lock Screen / Dynamic Island and the Record and Always on
+  # controls. The intents run in the app. No network, no AI client.
+  NoFrictionWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - NoFrictionWidgets
+      - Shared/RecordingActivity.swift
+    entitlements:
+      path: NoFrictionWidgets/NoFrictionWidgets.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.nofriction.meetings]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.nofriction.meetings.widgets
+        PRODUCT_NAME: NoFrictionWidgets
+        INFOPLIST_KEY_CFBundleDisplayName: noFriction
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SKIP_INSTALL: YES                      # archived inside the iPhone app, not on its own
+        APPLICATION_EXTENSION_API_ONLY: YES
+        PROVISIONING_PROFILE_SPECIFIER: "$(NF_WIDGETS_PROFILE_SPECIFIER)"
+    info:
+      path: NoFrictionWidgets/Info.plist
+      properties:
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        CFBundleDisplayName: noFriction
+        ITSAppUsesNonExemptEncryption: false
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+
   # Apple Watch app (docs/WATCH_APP.md): records on the watch, sends the
   # file to the iPhone, which imports and transcribes it on-device.
   NoFrictionWatch:
@@ -126,6 +171,18 @@ targets:
     sources:
       - NoFrictionWatch
       - Shared
+      - NoFrictionWatchWidgets/ComplicationState.swift   # the complication's state (written here)
+    dependencies:
+      # The complication (docs/AUTO_RECORDING.md §8.6), embedded at
+      # NoFrictionWatch.app/PlugIns/NoFrictionWatchWidgets.appex
+      - target: NoFrictionWatchWidgets
+        embed: true
+        codeSign: true
+    # The App Group the complication reads its state from
+    entitlements:
+      path: NoFrictionWatch/NoFrictionWatch.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.nofriction.meetings.watch]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.nofriction.meetings.watchkitapp
@@ -153,6 +210,36 @@ targets:
         UIBackgroundModes: [audio]
         ITSAppUsesNonExemptEncryption: false
 
+  # Watch complication (docs/AUTO_RECORDING.md §8.6): Always on On/Off and
+  # the next watch meeting's time, from the App Group. No network, no speech.
+  NoFrictionWatchWidgets:
+    type: app-extension
+    platform: watchOS
+    sources:
+      - NoFrictionWatchWidgets
+    entitlements:
+      path: NoFrictionWatchWidgets/NoFrictionWatchWidgets.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.nofriction.meetings.watch]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.nofriction.meetings.watchkitapp.widgets
+        PRODUCT_NAME: NoFrictionWatchWidgets
+        INFOPLIST_KEY_CFBundleDisplayName: noFriction
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "4"
+        SKIP_INSTALL: YES                      # archived inside the watch app, not on its own
+        APPLICATION_EXTENSION_API_ONLY: YES
+        PROVISIONING_PROFILE_SPECIFIER: "$(NF_WATCH_WIDGETS_PROFILE_SPECIFIER)"
+    info:
+      path: NoFrictionWatchWidgets/Info.plist
+      properties:
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        CFBundleDisplayName: noFriction
+        ITSAppUsesNonExemptEncryption: false
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
   NoFrictionWatchTests:
     type: bundle.unit-test
     platform: watchOS
@@ -169,7 +256,13 @@ targets:
     type: bundle.unit-test
     platform: iOS
     sources:
-      - NoFrictionTests
+      - path: NoFrictionTests
+        excludes: [TodayFixtures]
+      # Today and Always on golden fixtures written by the Mac's Rust tests
+      # (docs/AUTO_RECORDING.md §13.0), kept in their folder in the bundle
+      - path: NoFrictionTests/TodayFixtures
+        type: folder
+        buildPhase: resources
       # Link-detection cases shared with the Mac tests (docs/LINKS.md)
       - path: ../src-tauri/src/meeting_links/detection_cases.json
         buildPhase: resources

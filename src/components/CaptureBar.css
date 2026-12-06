@@ -397,3 +397,32 @@
 @media (prefers-reduced-motion: reduce) {
   .cbar__status.is-live .cbar__dot, .spick, .spick__scrim, .film__frame, .cbar__flash { animation: none; }
 }
+
+/* Copy recording notice, and the line shown instead of the screens when
+   Screen Recording isn't allowed (docs/AUTO_RECORDING.md §5.6, §6.6) */
+.cbar__notice {
+  display: inline-flex;
+  align-items: center;
+  padding: 7px 12px;
+  border: 1px solid var(--border-color, #262626);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-primary, #f5f5f5);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.cbar__notice:hover { background: rgba(255, 255, 255, 0.04); }
+.cbar__notice:focus-visible {
+  outline: 2px solid var(--hazard-yellow, #facc15);
+  outline-offset: 2px;
+}
+.cbar__off {
+  margin-left: auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--hazard-yellow, #facc15);
+}

@@ -24,7 +24,7 @@ use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextPar
 
 use crate::database::DatabaseManager;
 use crate::live_intel_agent::LiveIntelAgent;
-use crate::transcription::{filter, TranscriptionProvider};
+use crate::transcription::{filter, MeetingResolver, TranscriptionProvider};
 
 // ─── Tuning constants (16kHz mono) ──────────────────────────────────────────
 
@@ -149,9 +149,9 @@ struct UtteranceJob {
     /// Speech threshold at the time the utterance was cut, for the
     /// low-energy hallucination guard.
     speech_rms: f32,
-    /// Meeting the audio belongs to, fixed when the job is created so a
+    /// Recording the audio belongs to, fixed when the job is created so a
     /// quick stop→start can't file the last utterance under the new meeting.
-    meeting_id: Option<String>,
+    meeting: Option<MeetingResolver>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -229,7 +229,7 @@ pub struct LocalWhisperProvider {
     audio_tx: Arc<RwLock<Option<mpsc::Sender<AudioBatch>>>>,
     app_handle: Arc<RwLock<Option<AppHandle>>>,
     database: Arc<RwLock<Option<Arc<DatabaseManager>>>>,
-    meeting_id: Arc<RwLock<Option<String>>>,
+    meeting: Arc<RwLock<Option<MeetingResolver>>>,
     live_intel_agent: Arc<RwLock<Option<Arc<RwLock<LiveIntelAgent>>>>>,
     /// Incremented per start(); a loop only tears down shared state it owns.
     generation: Arc<AtomicU64>,
@@ -243,7 +243,7 @@ impl LocalWhisperProvider {
             audio_tx: Arc::new(RwLock::new(None)),
             app_handle: Arc::new(RwLock::new(None)),
             database: Arc::new(RwLock::new(None)),
-            meeting_id: Arc::new(RwLock::new(None)),
+            meeting: Arc::new(RwLock::new(None)),
             live_intel_agent: Arc::new(RwLock::new(None)),
             generation: Arc::new(AtomicU64::new(0)),
         }
@@ -275,13 +275,13 @@ impl LocalWhisperProvider {
         is_connected: Arc<AtomicBool>,
         audio_tx_holder: Arc<RwLock<Option<mpsc::Sender<AudioBatch>>>>,
         database: Arc<RwLock<Option<Arc<DatabaseManager>>>>,
-        meeting_id: Arc<RwLock<Option<String>>>,
+        meeting: Arc<RwLock<Option<MeetingResolver>>>,
         live_intel_agent: Arc<RwLock<Option<Arc<RwLock<LiveIntelAgent>>>>>,
         generation: Arc<AtomicU64>,
         my_generation: u64,
     ) {
         let (audio_tx, mut audio_rx) = mpsc::channel::<AudioBatch>(256);
-        let job_meeting = meeting_id.clone();
+        let job_meeting = meeting.clone();
         *audio_tx_holder.write() = Some(audio_tx);
 
         // Dedicated inference thread: whisper.cpp inference is CPU/GPU-bound
@@ -454,7 +454,7 @@ impl LocalWhisperProvider {
                         samples: utterance,
                         partial: false,
                         speech_rms: threshold,
-                        meeting_id: job_meeting.read().clone(),
+                        meeting: job_meeting.read().clone(),
                     })
                     .is_err()
                 {
@@ -475,7 +475,7 @@ impl LocalWhisperProvider {
                     samples: buffer.clone(),
                     partial: true,
                     speech_rms: threshold,
-                    meeting_id: None,
+                    meeting: None,
                 });
             }
 
@@ -784,7 +784,19 @@ impl LocalWhisperProvider {
                 }
 
                 let db = database.read().as_ref().cloned();
-                let mid = job.meeting_id.clone();
+                // A recording's fixed id, or Always on's conversation (made
+                // at its first kept segment)
+                let mid = job.meeting.as_ref().and_then(|m| m.resolve(segment_start));
+                if mid.is_none() && job.meeting == Some(MeetingResolver::AlwaysOn) {
+                    // Its conversation's row couldn't be made: kept in memory
+                    // and written with the row (always_on.rs, §11)
+                    crate::always_on::live::hold(crate::always_on::HeldSegment {
+                        text: text.clone(),
+                        start: segment_start,
+                        word_timings: word_timings.clone(),
+                        side: crate::audio_source::side_of(segment_start, duration),
+                    });
+                }
                 if let (Some(db), Some(mid)) = (db, mid) {
                     let t = text.clone();
                     // Which side it was said on: this Mac's microphone or
@@ -993,7 +1005,7 @@ impl TranscriptionProvider for LocalWhisperProvider {
         let is_connected = self.is_connected.clone();
         let audio_tx_holder = self.audio_tx.clone();
         let database = self.database.clone();
-        let meeting_id = self.meeting_id.clone();
+        let meeting = self.meeting.clone();
         let live_intel_agent = self.live_intel_agent.clone();
         let generation = self.generation.clone();
         let my_generation = generation.fetch_add(1, Ordering::SeqCst) + 1;
@@ -1006,7 +1018,7 @@ impl TranscriptionProvider for LocalWhisperProvider {
                 is_connected,
                 audio_tx_holder,
                 database,
-                meeting_id,
+                meeting,
                 live_intel_agent,
                 generation,
                 my_generation,
@@ -1049,12 +1061,12 @@ impl TranscriptionProvider for LocalWhisperProvider {
         &self,
         app_handle: AppHandle,
         database: Arc<DatabaseManager>,
-        meeting_id: String,
+        meeting: MeetingResolver,
         live_intel_agent: Arc<RwLock<LiveIntelAgent>>,
     ) {
         *self.app_handle.write() = Some(app_handle);
         *self.database.write() = Some(database);
-        *self.meeting_id.write() = Some(meeting_id);
+        *self.meeting.write() = Some(meeting);
         *self.live_intel_agent.write() = Some(live_intel_agent);
     }
 }

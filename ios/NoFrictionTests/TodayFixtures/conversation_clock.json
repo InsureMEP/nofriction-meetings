@@ -1,0 +1,485 @@
+[
+  {
+    "expected": [
+      [
+        {
+          "event": "opened",
+          "started": "2026-12-03T09:00:03-08:00"
+        }
+      ],
+      [],
+      [],
+      [],
+      [
+        {
+          "ended_at": "2026-12-03T09:02:05-08:00",
+          "event": "finished",
+          "id": "m1",
+          "started": "2026-12-03T09:00:03-08:00"
+        }
+      ]
+    ],
+    "expected_final": {
+      "last_tick": "2026-12-03T09:12:00-08:00",
+      "mode": "listening",
+      "state": {
+        "state": "idle"
+      }
+    },
+    "name": "first speech, then 10 minutes of silence",
+    "ops": [
+      {
+        "at": "2026-12-03T09:00:03-08:00",
+        "kept": true,
+        "op": "segment"
+      },
+      {
+        "id": "m1",
+        "op": "set_id"
+      },
+      {
+        "at": "2026-12-03T09:02:00-08:00",
+        "kept": true,
+        "op": "segment"
+      },
+      {
+        "at": "2026-12-03T09:11:55-08:00",
+        "op": "tick"
+      },
+      {
+        "at": "2026-12-03T09:12:00-08:00",
+        "op": "tick"
+      }
+    ]
+  },
+  {
+    "expected": [
+      [],
+      [],
+      []
+    ],
+    "expected_final": {
+      "last_tick": "2026-12-03T09:00:15-08:00",
+      "mode": "listening",
+      "state": {
+        "state": "idle"
+      }
+    },
+    "name": "filtered segments never open one",
+    "ops": [
+      {
+        "at": "2026-12-03T09:00:00-08:00",
+        "kept": false,
+        "op": "segment"
+      },
+      {
+        "at": "2026-12-03T09:00:10-08:00",
+        "kept": false,
+        "op": "segment"
+      },
+      {
+        "at": "2026-12-03T09:00:15-08:00",
+        "op": "tick"
+      }
+    ]
+  },
+  {
+    "expected": [
+      [
+        {
+          "event": "opened",
+          "started": "2026-12-03T09:00:00-08:00"
+        }
+      ],
+      [
+        {
+          "ended_at": "2026-12-03T09:00:05-08:00",
+          "event": "finished",
+          "id": null,
+          "started": "2026-12-03T09:00:00-08:00"
+        },
+        {
+          "event": "opened",
+          "started": "2026-12-03T09:10:00-08:00"
+        }
+      ]
+    ],
+    "expected_final": {
+      "last_tick": null,
+      "mode": "listening",
+      "state": {
+        "id": null,
+        "last_speech": "2026-12-03T09:10:00-08:00",
+        "started": "2026-12-03T09:10:00-08:00",
+        "state": "open"
+      }
+    },
+    "name": "speech after 10 quiet minutes starts a new one",
+    "ops": [
+      {
+        "at": "2026-12-03T09:00:00-08:00",
+        "kept": true,
+        "op": "segment"
+      },
+      {
+        "at": "2026-12-03T09:10:00-08:00",
+        "kept": true,
+        "op": "segment"
+      }
+    ]
+  },
+  {
+    "expected": [
+      [
+        {
+          "event": "opened",
+          "started": "2026-12-03T23:58:00-08:00"
+        }
+      ],
+      [
+        {
+          "ended_at": "2026-12-03T23:58:05-08:00",
+          "event": "finished",
+          "id": null,
+          "started": "2026-12-03T23:58:00-08:00"
+        }
+      ]
+    ],
+    "expected_final": {
+      "last_tick": "2026-12-04T00:00:00-08:00",
+      "mode": "listening",
+      "state": {
+        "state": "idle"
+      }
+    },
+    "name": "midnight",
+    "ops": [
+      {
+        "at": "2026-12-03T23:58:00-08:00",
+        "kept": true,
+        "op": "segment"
+      },
+      {
+        "at": "2026-12-04T00:00:00-08:00",
+        "op": "tick"
+      }
+    ]
+  },
+  {
+    "expected": [
+      [
+        {
+          "event": "opened",
+          "started": "2026-12-03T09:00:00-08:00"
+        }
+      ],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [
+        {
+          "ended_at": "2026-12-03T11:51:05-08:00",
+          "event": "finished",
+          "id": null,
+          "started": "2026-12-03T09:00:00-08:00"
+        }
+      ]
+    ],
+    "expected_final": {
+      "last_tick": "2026-12-03T12:00:00-08:00",
+      "mode": "listening",
+      "state": {
+        "state": "idle"
+      }
+    },
+    "name": "the 3-hour cap",
+    "ops": [
+      {
+        "at": "2026-12-03T09:00:00-08:00",
+        "kept": true,
+        "op": "segment"
+      },
+      {
+        "at": "2026-12-03T09:09:00-08:00",
+        "kept": true,
+        "op": "segment"
+      },
+      {
+        "at": "2026-12-03T09:18:00-08:00",
+        "kept": true,
+        "op": "segment"
+      },
+      {
+        "at": "2026-12-03T09:27:00-08:00",
+        "kept": true,
+        "op": "segment"
+      },
+      {
+        "at": "2026-12-03T09:36:00-08:00",
+        "kept": true,
+        "op": "segment"
+      },
+      {
+        "at": "2026-12-03T09:45:00-08:00",
+        "kept": true,
+        "op": "segment"
+      },
+      {
+        "at": "2026-12-03T09:54:00-08:00",
+        "kept": true,
+        "op": "segment"
+      },
+      {
+        "at": "2026-12-03T10:03:00-08:00",
+        "kept": true,
+        "op": "segment"
+      },
+      {
+        "at": "2026-12-03T10:12:00-08:00",
+        "kept": true,
+        "op": "segment"
+      },
+      {
+        "at": "2026-12-03T10:21:00-08:00",
+        "kept": true,
+        "op": "segment"
+      },
+      {
+        "at": "2026-12-03T10:30:00-08:00",
+        "kept": true,
+        "op": "segment"
+      },
+      {
+        "at": "2026-12-03T10:39:00-08:00",
+        "kept": true,
+        "op": "segment"
+      },
+      {
+        "at": "2026-12-03T10:48:00-08:00",
+        "kept": true,
+        "op": "segment"
+      },
+      {
+        "at": "2026-12-03T10:57:00-08:00",
+        "kept": true,
+        "op": "segment"
+      },
+      {
+        "at": "2026-12-03T11:06:00-08:00",
+        "kept": true,
+        "op": "segment"
+      },
+      {
+        "at": "2026-12-03T11:15:00-08:00",
+        "kept": true,
+        "op": "segment"
+      },
+      {
+        "at": "2026-12-03T11:24:00-08:00",
+        "kept": true,
+        "op": "segment"
+      },
+      {
+        "at": "2026-12-03T11:33:00-08:00",
+        "kept": true,
+        "op": "segment"
+      },
+      {
+        "at": "2026-12-03T11:42:00-08:00",
+        "kept": true,
+        "op": "segment"
+      },
+      {
+        "at": "2026-12-03T11:51:00-08:00",
+        "kept": true,
+        "op": "segment"
+      },
+      {
+        "at": "2026-12-03T11:59:55-08:00",
+        "op": "tick"
+      },
+      {
+        "at": "2026-12-03T12:00:00-08:00",
+        "op": "tick"
+      }
+    ]
+  },
+  {
+    "expected": [
+      [
+        {
+          "event": "opened",
+          "started": "2026-12-03T09:00:00-08:00"
+        }
+      ],
+      [],
+      [
+        {
+          "ended_at": "2026-12-03T09:00:05-08:00",
+          "event": "finished",
+          "id": "m1",
+          "started": "2026-12-03T09:00:00-08:00"
+        }
+      ],
+      [],
+      [],
+      [
+        {
+          "event": "opened",
+          "started": "2026-12-03T10:00:00-08:00"
+        }
+      ]
+    ],
+    "expected_final": {
+      "last_tick": null,
+      "mode": "listening",
+      "state": {
+        "id": null,
+        "last_speech": "2026-12-03T10:00:00-08:00",
+        "started": "2026-12-03T10:00:00-08:00",
+        "state": "open"
+      }
+    },
+    "name": "yield, then resume",
+    "ops": [
+      {
+        "at": "2026-12-03T09:00:00-08:00",
+        "kept": true,
+        "op": "segment"
+      },
+      {
+        "id": "m1",
+        "op": "set_id"
+      },
+      {
+        "op": "yield"
+      },
+      {
+        "at": "2026-12-03T09:05:00-08:00",
+        "kept": true,
+        "op": "segment"
+      },
+      {
+        "op": "resume"
+      },
+      {
+        "at": "2026-12-03T10:00:00-08:00",
+        "kept": true,
+        "op": "segment"
+      }
+    ]
+  },
+  {
+    "expected": [
+      [
+        {
+          "event": "opened",
+          "started": "2026-12-03T09:00:00-08:00"
+        }
+      ],
+      [
+        {
+          "ended_at": "2026-12-03T09:00:05-08:00",
+          "event": "finished",
+          "id": null,
+          "started": "2026-12-03T09:00:00-08:00"
+        }
+      ],
+      [],
+      []
+    ],
+    "expected_final": {
+      "last_tick": null,
+      "mode": "stopped",
+      "state": {
+        "state": "idle"
+      }
+    },
+    "name": "pause and stop",
+    "ops": [
+      {
+        "at": "2026-12-03T09:00:00-08:00",
+        "kept": true,
+        "op": "segment"
+      },
+      {
+        "op": "pause"
+      },
+      {
+        "at": "2026-12-03T09:01:00-08:00",
+        "kept": true,
+        "op": "segment"
+      },
+      {
+        "op": "stop"
+      }
+    ]
+  },
+  {
+    "expected": [
+      [],
+      [
+        {
+          "event": "opened",
+          "started": "2026-12-03T09:00:02-08:00"
+        }
+      ],
+      [],
+      [
+        {
+          "ended_at": "2026-12-03T09:00:07-08:00",
+          "event": "finished",
+          "id": null,
+          "started": "2026-12-03T09:00:02-08:00"
+        },
+        {
+          "event": "slept"
+        }
+      ]
+    ],
+    "expected_final": {
+      "last_tick": "2026-12-03T11:00:00-08:00",
+      "mode": "listening",
+      "state": {
+        "state": "idle"
+      }
+    },
+    "name": "a clock jump (sleep)",
+    "ops": [
+      {
+        "at": "2026-12-03T09:00:00-08:00",
+        "op": "tick"
+      },
+      {
+        "at": "2026-12-03T09:00:02-08:00",
+        "kept": true,
+        "op": "segment"
+      },
+      {
+        "at": "2026-12-03T09:00:05-08:00",
+        "op": "tick"
+      },
+      {
+        "at": "2026-12-03T11:00:00-08:00",
+        "op": "tick"
+      }
+    ]
+  }
+]

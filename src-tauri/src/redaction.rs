@@ -680,6 +680,10 @@ pub async fn redact_ai_outputs(
     // (docs/TOPICS_AND_CHAT.md)
     changed += crate::topics::purge_ai_for_meeting(conn, meeting_id).await?;
     changed += crate::chat::purge_for_meeting(conn, meeting_id).await?;
+    // Your day paraphrases the day's recordings like a study guide: the
+    // day's note is deleted and the day keeps its "removed" marker
+    // (docs/AUTO_RECORDING.md §10.1)
+    changed += crate::day_notes::purge_for_meeting(conn, meeting_id).await?;
     // What Fill in the blanks wrote paraphrases the recording, like a study
     // guide: it is removed outright, not matched word by word
     changed += crate::meeting_notes::fill::clear_for_meeting(conn, meeting_id).await?;
@@ -1342,6 +1346,8 @@ async fn purge_one_backup(path: &Path, meeting_id: &str, jobs: &[BackupJob]) -> 
     // backup's rows point at the live folders, which the live purge removes
     // after its own commit (post_commit_purge).
     crate::lessons::purge::purge_rows_for_meeting(&mut tx, meeting_id).await.map_err(err("lessons"))?;
+    // Your day, the same way (docs/AUTO_RECORDING.md §10.1)
+    crate::day_notes::purge_for_meeting(&mut tx, meeting_id).await.map_err(err("your day"))?;
     tx.commit().await.map_err(err("commit"))?;
     if tables.contains("transcripts_fts") {
         sqlx::query("INSERT INTO transcripts_fts(transcripts_fts) VALUES('rebuild')")
@@ -2530,6 +2536,7 @@ async fn ai_preview(conn: &mut SqliteConnection, meeting_id: &str) -> Vec<String
                 .into(),
         );
     }
+    items.extend(crate::day_notes::preview_lines(conn, meeting_id).await);
     if crate::meeting_notes::fill::exists_for_meeting(conn, meeting_id).await {
         items.push(
             "What Fill in the blanks added to the notes (What you missed, More detail): deleted; fill in again after the edit"

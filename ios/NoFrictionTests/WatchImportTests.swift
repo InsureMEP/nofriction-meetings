@@ -859,3 +859,260 @@ enum WatchAudioFixture {
         return Double(crossings) / 2 / (Double(b - a) / rate)
     }
 }
+
+/// Apple Watch Always on parts on the iPhone (docs/AUTO_RECORDING.md §8.3,
+/// §8.4, §10.1): staged and acknowledged, transcribed in `seq` order, made
+/// into conversations on the parts' own time, split around a watch Today item.
+@MainActor
+final class AlwaysOnImporterTests: XCTestCase {
+    private var container: ModelContainer!
+    private var context: ModelContext!
+    private var root: URL!
+    private var inbox: WatchInbox!
+    private var audioDir: URL!
+    private var cleanup: [URL] = []
+    private var items: [TodayPlan.Item] = []
+    private var claimed: [String] = []
+    private var recorded: [String] = []
+    private let t0 = Date(timeIntervalSince1970: 1_790_000_000)
+    private let session = UUID()
+
+    override func setUp() async throws {
+        container = try ModelContainer(for: Schema(Storage.modelTypes), configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        context = container.mainContext
+        root = FileManager.default.temporaryDirectory.appending(path: "nf-always-on-import-\(UUID().uuidString)", directoryHint: .isDirectory)
+        inbox = WatchInbox(directory: root.appending(path: "inbox", directoryHint: .isDirectory))
+        audioDir = root.appending(path: "audio", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: audioDir, withIntermediateDirectories: true)
+        items = []
+        claimed = []
+        recorded = []
+        Storage.prepare()
+    }
+
+    override func tearDown() async throws {
+        try? FileManager.default.removeItem(at: root)
+        for url in cleanup { try? FileManager.default.removeItem(at: url) }
+        container = nil
+        context = nil
+    }
+
+    private func makeImporter(_ transcriber: ScriptedTranscriber, audioDirectory: URL? = nil) -> AlwaysOnImporter {
+        AlwaysOnImporter(context: context, env: .init(
+            inbox: inbox,
+            audioDirectory: audioDirectory ?? audioDir,
+            stateURL: root.appending(path: "state.json"),
+            events: { _, _ in [] },
+            makeTranscriber: { transcriber },
+            isForeground: { true },
+            mayTranscribe: { true },
+            timeZone: { TimeZone(identifier: "UTC")! },
+            watchItems: { [weak self] in self?.items ?? [] },
+            claimItem: { [weak self] id in
+                guard let self, let i = self.items.firstIndex(where: { $0.id == id && $0.state == .planned }) else { return nil }
+                self.items[i].state = .recording
+                self.claimed.append(id)
+                return self.items[i]
+            },
+            itemRecorded: { [weak self] meeting in self?.recorded.append(meeting.planItemID ?? "") }))
+    }
+
+    /// Part `seq` of the session as the watch sends it: `seconds` of watch-format
+    /// audio, `partStart` 5 minutes apart (a short file stands in for 5 minutes).
+    private func stagePart(_ seq: Int, seconds: Double = 3, final: Bool = false, startOffset: Double? = nil) throws {
+        let file = root.appending(path: "incoming-\(UUID().uuidString).m4a")
+        try WatchAudioFixture.write(file, seconds: seconds)
+        let start = t0.addingTimeInterval(startOffset ?? Double(seq) * 300)
+        let meta = WatchRecordingMetadata.alwaysOnPart(session: session, seq: seq, start: start, end: start.addingTimeInterval(300),
+                                                       duration: seconds, appVersion: "test", final: final, markers: [])
+        try inbox.stage(file, metadata: meta)
+    }
+
+    private func meetings() -> [Meeting] {
+        ((try? context.fetch(FetchDescriptor<Meeting>())) ?? []).sorted { $0.startedAt < $1.startedAt }
+    }
+
+    private static let sentence = "We should ship the new onboarding flow next week"
+
+    func testPartsThatArriveOutOfOrderWaitForTheEarlierOnes() async throws {
+        var heard: [Int] = []
+        let transcriber = ScriptedTranscriber { index, _ in
+            heard.append(index)
+            return [ScriptedTranscriber.line(Self.sentence, at: 0.5)]
+        }
+        let importer = makeImporter(transcriber)
+        try stagePart(1)
+        await importer.run()
+        XCTAssertEqual(heard, [], "part 1 waits for part 0")
+        XCTAssertTrue(meetings().isEmpty)
+        XCTAssertEqual(inbox.alwaysOnParts().count, 1, "still staged")
+
+        try stagePart(0)
+        await importer.run()
+        XCTAssertEqual(heard, [0, 1], "both, in seq order")
+        let m = try XCTUnwrap(meetings().first)
+        XCTAssertEqual(meetings().count, 1, "two lines 5 minutes apart are one conversation")
+        XCTAssertEqual(m.orderedSegments.count, 2)
+        XCTAssertEqual(m.orderedSegments[0].start, t0.addingTimeInterval(0.5), "on the part's own time")
+        XCTAssertEqual(m.orderedSegments[1].start, t0.addingTimeInterval(300.5))
+        XCTAssertEqual(m.orderedSegments[1].audioOffset ?? -1, 3.5, accuracy: 0.001, "joined-file seconds: part 0's audio, then part 1's")
+        XCTAssertEqual(m.startedBy, Meeting.StartedBy.alwaysOn)
+        XCTAssertEqual(m.courseName, AlwaysOnController.notebook)
+        XCTAssertEqual(m.kind, .personal)
+        XCTAssertEqual(m.audioParts.map(\.offset), [0, 3], "still open: its parts are listed")
+        XCTAssertNil(m.endedAt)
+        XCTAssertTrue(inbox.alwaysOnParts().isEmpty)
+    }
+
+    func testADuplicatePartIsDroppedAndTheConversationFinishesOnTheFinalPart() async throws {
+        var calls = 0
+        let transcriber = ScriptedTranscriber { _, _ in
+            calls += 1
+            return calls == 1 ? [ScriptedTranscriber.line(Self.sentence, at: 0.5)] : []
+        }
+        let importer = makeImporter(transcriber)
+        try stagePart(0)
+        await importer.run()
+        try stagePart(0)   // delivered again
+        await importer.run()
+        XCTAssertEqual(calls, 1, "a part already done isn't transcribed again")
+        XCTAssertTrue(inbox.alwaysOnParts().isEmpty, "the duplicate is removed")
+        XCTAssertEqual(meetings().first?.segments.count, 1)
+
+        // Two silent parts, the last one final: the conversation ends and its audio is part 0 only
+        try stagePart(1)
+        try stagePart(2, final: true)
+        await importer.run()
+        let m = try XCTUnwrap(meetings().first)
+        XCTAssertEqual(meetings().count, 1)
+        XCTAssertNotNil(m.endedAt)
+        XCTAssertEqual(m.audioParts, [], "joined")
+        let name = try XCTUnwrap(m.audioFileName)
+        let joined = try AVAudioFile(forReading: audioDir.appending(path: name))
+        XCTAssertEqual(Double(joined.length) / joined.fileFormat.sampleRate, 3, accuracy: 0.2, "the whole part with its line, nothing after")
+        let folder = audioDir.appending(path: "\(AlwaysOnImporter.folder)/\(session.uuidString)")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path(percentEncoded: false)), "unspoken parts are deleted")
+
+        // A late copy of a part of a finished session is dropped too
+        try stagePart(1)
+        await importer.run()
+        XCTAssertTrue(inbox.alwaysOnParts().isEmpty)
+        XCTAssertEqual(meetings().count, 1)
+    }
+
+    func testPartsNobodySpokeInLeaveNothing() async throws {
+        let importer = makeImporter(ScriptedTranscriber { _, _ in [] })
+        try stagePart(0)
+        try stagePart(1, final: true)
+        await importer.run()
+        XCTAssertTrue(meetings().isEmpty, "no row, no line, no audio")
+        let left = (try? FileManager.default.subpathsOfDirectory(atPath: audioDir.path(percentEncoded: false))) ?? []
+        XCTAssertFalse(left.contains { $0.hasSuffix(".m4a") })
+    }
+
+    func testBadMetadataIsNotAcknowledged() throws {
+        let now = t0.addingTimeInterval(600)
+        func offer(_ change: (inout [String: Any]) -> Void) throws -> String? {
+            let file = root.appending(path: "incoming-\(UUID().uuidString).m4a")
+            try WatchAudioFixture.write(file, seconds: 1)
+            var d = WatchRecordingMetadata.alwaysOnPart(session: session, seq: 0, start: t0, end: t0.addingTimeInterval(300),
+                                                        duration: 1, appVersion: "t", final: false, markers: []).dictionary
+            change(&d)
+            return PhoneWatchLink.accept(file, metadata: d, now: now, inbox: inbox)
+        }
+        XCTAssertNil(try offer { $0[WatchTransfer.Key.sessionID] = "nope" })
+        XCTAssertNil(try offer { $0[WatchTransfer.Key.seq] = 100_001 })
+        XCTAssertNil(try offer { $0[WatchTransfer.Key.partEnd] = self.t0.addingTimeInterval(-1) })
+        XCTAssertNil(try offer { $0[WatchTransfer.Key.partEnd] = self.t0.addingTimeInterval(400) }, "longer than 6 minutes")
+        XCTAssertNil(try offer {
+            $0[WatchTransfer.Key.partStart] = now.addingTimeInterval(400)
+            $0[WatchTransfer.Key.partEnd] = now.addingTimeInterval(500)
+        }, "from the future")
+        XCTAssertTrue(inbox.alwaysOnParts().isEmpty, "nothing stored, so nothing acknowledged: the watch keeps it")
+        XCTAssertEqual(try offer { _ in }, WatchTransfer.partKey(session, 0))
+        XCTAssertEqual(inbox.alwaysOnParts().count, 1)
+        XCTAssertTrue(inbox.pending().isEmpty, "an Always on part is never imported as one recording")
+    }
+
+    func testAWatchTodayItemIsSplitOutWithTheOtherSidesAudioSilenced() async throws {
+        // The meeting starts 2 s into part 0: a line before it, a line in it
+        let itemStart = t0.addingTimeInterval(2)
+        items = [TodayPlan.Item(id: "item-7", syncID: UUID().uuidString, day: "2026-09-21", eventKey: "k", eventID: nil,
+                                title: "Design review", startAt: itemStart, endAt: itemStart.addingTimeInterval(1800), meetingURL: nil,
+                                record: true, recordOn: .watch, screens: .none, why: .picked, userSet: true,
+                                recordingKind: RecordingKind.meeting.rawValue, notebook: "Acme project", state: .planned,
+                                reason: nil, meetingID: nil, modifiedAt: t0)]
+        let transcriber = ScriptedTranscriber { _, _ in
+            [ScriptedTranscriber.line("Before we start, coffee is in the kitchen", at: 0.2),
+             ScriptedTranscriber.line(Self.sentence, at: 2.3)]
+        }
+        let importer = makeImporter(transcriber)
+        try stagePart(0, final: true)
+        await importer.run()
+
+        let all = meetings()
+        XCTAssertEqual(all.count, 2, "split at the meeting's start")
+        let before = all[0], meeting = all[1]
+        XCTAssertEqual(before.startedBy, Meeting.StartedBy.alwaysOn)
+        XCTAssertEqual(before.orderedSegments.map(\.text).first?.hasPrefix("Before"), true)
+        XCTAssertEqual(meeting.title, "Design review")
+        XCTAssertEqual(meeting.startedBy, Meeting.StartedBy.today)
+        XCTAssertEqual(meeting.planItemID, "item-7")
+        XCTAssertEqual(meeting.courseName, "Acme project")
+        XCTAssertEqual(meeting.kind, .meeting)
+        XCTAssertEqual(meeting.orderedSegments.count, 1)
+        XCTAssertEqual(claimed, ["item-7"])
+        XCTAssertEqual(recorded, ["item-7"])
+        XCTAssertLessThanOrEqual(try XCTUnwrap(before.endedAt), itemStart)
+
+        // Each side's audio is the whole part, with the other side's stretch silenced
+        let (a, rate, _) = try AudioFixtures.decode(audioDir.appending(path: try XCTUnwrap(before.audioFileName)))
+        let (b, _, _) = try AudioFixtures.decode(audioDir.appending(path: try XCTUnwrap(meeting.audioFileName)))
+        XCTAssertGreaterThan(AudioFixtures.peak(a, rate, 0.3...1.7), 0.2, "its own words")
+        XCTAssertLessThan(AudioFixtures.peak(a, rate, 2.2...2.9), 0.02, "the meeting's stretch is silent here")
+        XCTAssertLessThan(AudioFixtures.peak(b, rate, 0.1...1.8), 0.02, "the stretch before the meeting is silent here")
+        XCTAssertGreaterThan(AudioFixtures.peak(b, rate, 2.2...2.9), 0.2)
+        XCTAssertEqual(meeting.orderedSegments[0].audioOffset ?? -1, 2.3, accuracy: 0.001)
+    }
+
+    func testDeleteAndStrikeReachAConversationStillInParts() async throws {
+        let transcriber = ScriptedTranscriber { _, _ in [ScriptedTranscriber.line(Self.sentence, at: 0.5)] }
+        let importer = makeImporter(transcriber, audioDirectory: Storage.audio)
+        cleanup.append(Storage.audio.appending(path: "\(AlwaysOnImporter.folder)/\(session.uuidString)"))
+        defer {
+            var all = UserDefaults.standard.dictionary(forKey: WatchAlwaysOnDeletions.key) ?? [:]
+            all[session.uuidString] = nil
+            UserDefaults.standard.set(all, forKey: WatchAlwaysOnDeletions.key)
+        }
+        try stagePart(0)
+        await importer.run()
+        let m = try XCTUnwrap(meetings().first)
+        let part = try XCTUnwrap(m.audioParts.first)
+        XCTAssertTrue(part.file.hasPrefix("\(AlwaysOnImporter.folder)/\(session.uuidString)/"))
+        let url = Storage.audio.appending(path: part.file)
+
+        // Strike: the part file is silenced where the stricken words are
+        try await RedactionEngine.silenceAudio([1.0...2.0], meeting: m)
+        let (samples, rate, _) = try AudioFixtures.decode(url)
+        XCTAssertLessThan(AudioFixtures.peak(samples, rate, 1.1...1.9), 0.02)
+        XCTAssertGreaterThan(AudioFixtures.peak(samples, rate, 2.2...2.8), 0.2)
+
+        // Delete: the parts go, and what the watch still sends of that stretch isn't imported again
+        RecordingDeletion.delete(m, context: context, redactions: nil, screenCapture: nil)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path(percentEncoded: false)))
+        XCTAssertNotNil(WatchAlwaysOnDeletions.shared.deletedUntil(session))
+        try stagePart(1, final: true)
+        await importer.run()
+        XCTAssertTrue(meetings().isEmpty, "the deleted conversation isn't brought back")
+    }
+    func testTheStateFileNeverHoldsTranscriptText() async throws {
+        let transcriber = ScriptedTranscriber { _, _ in [ScriptedTranscriber.line(Self.sentence, at: 0.5)] }
+        let importer = makeImporter(transcriber)
+        try stagePart(0)
+        await importer.run()
+        XCTAssertNotNil(meetings().first?.orderedSegments.first, "the line was kept")
+        let saved = try String(contentsOf: root.appending(path: "state.json"), encoding: .utf8)
+        XCTAssertTrue(saved.contains(session.uuidString), "the open session was saved")
+        XCTAssertFalse(saved.contains("onboarding"), "no transcript text outside the purge (Delete and Strike)")
+    }
+}

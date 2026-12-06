@@ -6,7 +6,9 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { convertFileSrc } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { recordingNoticeApi } from "../lib/today";
+import { DEFAULT_RECORDING_NOTICE, SCREENS_OFF } from "../lib/todayLogic";
 import {
     listCaptureSources,
     getCaptureTargets,
@@ -61,6 +63,18 @@ export function CaptureBar({ isRecording, isPaused = false, onResume, sttStatus,
         if (!isRecording) setEvent(null);
     }, [isRecording]);
 
+    // Screen Recording allowed? (read only: nothing here asks for it)
+    const [screensAllowed, setScreensAllowed] = useState<boolean | null>(null);
+    useEffect(() => {
+        let live = true;
+        invoke<{ screen_recording: boolean }>("check_permissions")
+            .then((p) => live && setScreensAllowed(!!p.screen_recording))
+            .catch(() => {});
+        return () => {
+            live = false;
+        };
+    }, [isRecording]);
+
     useEffect(() => {
         getCaptureTargets().then(setTargets).catch(() => {});
         // Resolve labels for persisted targets without paying for thumbnails
@@ -113,6 +127,19 @@ export function CaptureBar({ isRecording, isPaused = false, onResume, sttStatus,
                           : "Recording · transcribing on this Mac",
                   };
 
+    // Copy recording notice: the text for the meeting chat (Settings → Recording)
+    const copyNotice = async () => {
+        try {
+            const text = await recordingNoticeApi.get().catch(() => DEFAULT_RECORDING_NOTICE);
+            await navigator.clipboard.writeText(text);
+            setFlash("Recording notice copied");
+        } catch (e) {
+            console.warn("Copy recording notice: the clipboard refused it", e);
+            setFlash("Couldn't copy");
+        }
+        setTimeout(() => setFlash(null), 2200);
+    };
+
     const chips = targets.length
         ? targets.map((t) => ({ key: targetKey(t), kind: t.kind, label: labels[targetKey(t)] ?? (t.kind === "display" ? "Display" : "Window") }))
         : [{ key: "default", kind: "display" as const, label: "Main display" }];
@@ -133,15 +160,24 @@ export function CaptureBar({ isRecording, isPaused = false, onResume, sttStatus,
                 {/* Time left (or elapsed) with +15 min / No limit — timed_recording.rs */}
                 <RecordingTimer isRecording={isRecording} />
 
-                <button className="cbar__sources" onClick={() => setPickerOpen(true)} type="button" title="Choose what to capture">
-                    {chips.slice(0, 3).map((c) => (
-                        <span key={c.key} className="cbar__chip" title={c.label}>
-                            {c.kind === "display" ? <DisplayIcon size={12} /> : <WindowIcon size={12} />}
-                            <span className="cbar__chip-label">{c.label}</span>
-                        </span>
-                    ))}
-                    {chips.length > 3 && <span className="cbar__chip">+{chips.length - 3}</span>}
-                    <span className="cbar__edit">Change</span>
+                {screensAllowed === false ? (
+                    // Never asked from here: the recording is audio only
+                    <span className="cbar__off" title={SCREENS_OFF}>{SCREENS_OFF}</span>
+                ) : (
+                    <button className="cbar__sources" onClick={() => setPickerOpen(true)} type="button" title="Choose what to capture">
+                        {chips.slice(0, 3).map((c) => (
+                            <span key={c.key} className="cbar__chip" title={c.label}>
+                                {c.kind === "display" ? <DisplayIcon size={12} /> : <WindowIcon size={12} />}
+                                <span className="cbar__chip-label">{c.label}</span>
+                            </span>
+                        ))}
+                        {chips.length > 3 && <span className="cbar__chip">+{chips.length - 3}</span>}
+                        <span className="cbar__edit">Change</span>
+                    </button>
+                )}
+
+                <button className="cbar__notice" onClick={() => void copyNotice()} type="button" title="Put the recording notice on the clipboard, for the meeting chat">
+                    Copy recording notice
                 </button>
 
                 {/* Moment markers: ★ / ? / ✎ (docs/STUDY_TOOLS.md) */}

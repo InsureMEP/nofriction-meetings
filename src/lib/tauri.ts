@@ -43,6 +43,8 @@ export interface Meeting {
     class_name?: string | null;
     /** "meeting" | "class" | "personal" (a recording from before types is "meeting") */
     recording_kind?: string;
+    /** Who started it: null = you; "today", "up_next", "always_on" */
+    started_by?: string | null;
 }
 
 export interface Transcript {

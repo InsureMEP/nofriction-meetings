@@ -29,6 +29,7 @@ import { StudyPanel } from "../study/StudyPanel";
 import { ExportSheet } from "../export/ExportSheet";
 import { useRecordingKind } from "../../hooks/useRecordingKind";
 import { guideTitle } from "../../lib/recordingKind";
+import { alwaysOnApi } from "../../lib/today";
 
 type MeetingView = RecordingViewName;
 
@@ -69,6 +70,11 @@ export function RecordingsView({ onSelectMeeting, selectedMeetingId, refreshKey,
             off?.();
         };
     }, []);
+
+    // An opened Always on conversation is kept by "90 days if unused"
+    useEffect(() => {
+        if (selectedMeetingId) alwaysOnApi.opened(selectedMeetingId).catch(() => {});
+    }, [selectedMeetingId]);
 
     const jumpTo = (meetingId: string, ms: number) => {
         setSeek({ meetingId, ms, n: Date.now() });

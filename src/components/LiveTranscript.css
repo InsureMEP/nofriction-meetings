@@ -148,6 +148,15 @@
   border-radius: 50%;
   background: var(--accent-danger, #ef4444);
 }
+.lt-empty__title-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 8px;
+  vertical-align: middle;
+  border-radius: 50%;
+  background: var(--accent-danger, #ef4444);
+}
 
 .lt-empty__action:focus-visible {
   outline: 2px solid var(--hazard-yellow, #facc15);
@@ -222,4 +231,14 @@
   width: min(440px, 100%);
   max-width: none;
   margin-top: 0;
+}
+
+/* The idle screen with Today / Always on under Record: it scrolls, from the top */
+.lt-empty.has-cards {
+  justify-content: flex-start;
+  overflow-y: auto;
+  padding-top: 48px;
+}
+.lt-empty.has-cards > * {
+  flex-shrink: 0;
 }

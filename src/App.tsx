@@ -14,7 +14,8 @@ import { isOffline } from "./lib/offline";
 import { useRecording } from "./hooks/useRecording";
 import { useTranscripts } from "./hooks/useTranscripts";
 import { Shell, type AppMode } from "./components/Shell";
-import { openHelp, openSettings, requestExport, requestRecordingView, requestSearchFocus } from "./lib/navigation";
+import { onOpenRecording, openHelp, openSettings, requestExport, requestRecordingView, requestSearchFocus } from "./lib/navigation";
+import { RECORDING_STARTED_EVENT, TRAY_ALWAYS_ON_EVENT, type RecordingStarted } from "./lib/today";
 import { RecordPicker, RecordPickerContext } from "./components/RecordPicker";
 import { ClassRecordingNotice } from "./components/TimedRecording";
 import { CLASS_NOTICE_EVENT, TIMED_EVENTS, type TimedAutoStop } from "./lib/timedRecording";
@@ -38,6 +39,15 @@ function App() {
   useEffect(() => {
     if (recording.isRecording) setRecordPickerOpen(false);
   }, [recording.isRecording]);
+  // Today's Recorded and Your day's links open the recording
+  useEffect(
+    () =>
+      onOpenRecording((id) => {
+        setSelectedMeetingId(id);
+        setActiveMode("recordings");
+      }),
+    [],
+  );
 
   // After the user stops, show the recording they just made (Recordings,
   // opened on its Notes: what they typed is there at once, and the notes
@@ -90,6 +100,13 @@ function App() {
       add(await listen("menu:search", () => { setActiveMode("recordings"); requestSearchFocus(); }));
       add(await listen("menu:export_recording", () => { setActiveMode("recordings"); requestExport(); }));
       add(await listen("menu:help", () => openHelp()));
+      // A recording the backend started (Today, Up next by itself): its
+      // live view starts empty (Always on's lines were another recording)
+      add(await listen<RecordingStarted>(RECORDING_STARTED_EVENT, (e) => {
+        if (e.payload?.meetingId && e.payload.meetingId !== recording.meetingId) transcripts.clearLiveTranscripts();
+      }));
+      // The tray's Always on needs the window: the Record screen's card shows the notice or the reason
+      add(await listen(TRAY_ALWAYS_ON_EVENT, () => setActiveMode("record")));
       add(await listen("menu:new_recording", async () => {
         if (!recording.isRecording) {
           transcripts.clearLiveTranscripts();

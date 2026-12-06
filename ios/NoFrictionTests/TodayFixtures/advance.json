@@ -1,0 +1,127 @@
+[
+  {
+    "from": "planned",
+    "legal": false,
+    "to": "planned"
+  },
+  {
+    "from": "planned",
+    "legal": true,
+    "to": "recording"
+  },
+  {
+    "from": "planned",
+    "legal": false,
+    "to": "recorded"
+  },
+  {
+    "from": "planned",
+    "legal": true,
+    "to": "missed"
+  },
+  {
+    "from": "planned",
+    "legal": true,
+    "to": "canceled"
+  },
+  {
+    "from": "recording",
+    "legal": false,
+    "to": "planned"
+  },
+  {
+    "from": "recording",
+    "legal": false,
+    "to": "recording"
+  },
+  {
+    "from": "recording",
+    "legal": true,
+    "to": "recorded"
+  },
+  {
+    "from": "recording",
+    "legal": true,
+    "to": "missed"
+  },
+  {
+    "from": "recording",
+    "legal": false,
+    "to": "canceled"
+  },
+  {
+    "from": "recorded",
+    "legal": false,
+    "to": "planned"
+  },
+  {
+    "from": "recorded",
+    "legal": false,
+    "to": "recording"
+  },
+  {
+    "from": "recorded",
+    "legal": false,
+    "to": "recorded"
+  },
+  {
+    "from": "recorded",
+    "legal": false,
+    "to": "missed"
+  },
+  {
+    "from": "recorded",
+    "legal": false,
+    "to": "canceled"
+  },
+  {
+    "from": "missed",
+    "legal": false,
+    "to": "planned"
+  },
+  {
+    "from": "missed",
+    "legal": false,
+    "to": "recording"
+  },
+  {
+    "from": "missed",
+    "legal": false,
+    "to": "recorded"
+  },
+  {
+    "from": "missed",
+    "legal": false,
+    "to": "missed"
+  },
+  {
+    "from": "missed",
+    "legal": false,
+    "to": "canceled"
+  },
+  {
+    "from": "canceled",
+    "legal": true,
+    "to": "planned"
+  },
+  {
+    "from": "canceled",
+    "legal": false,
+    "to": "recording"
+  },
+  {
+    "from": "canceled",
+    "legal": false,
+    "to": "recorded"
+  },
+  {
+    "from": "canceled",
+    "legal": false,
+    "to": "missed"
+  },
+  {
+    "from": "canceled",
+    "legal": false,
+    "to": "canceled"
+  }
+]

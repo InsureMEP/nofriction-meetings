@@ -323,7 +323,20 @@ enum RedactionEngine {
     // MARK: Purge steps
 
     static func silenceAudio(_ ranges: [ClosedRange<Double>], meeting: Meeting) async throws {
-        guard !ranges.isEmpty, let name = meeting.audioFileName else { return }
+        guard !ranges.isEmpty else { return }
+        // An Always on conversation still in parts (docs/AUTO_RECORDING.md
+        // §10.1): the ranges are conversation seconds; each part is silenced
+        // where they cover it. If its parts were joined meanwhile, the joined
+        // file is silenced too; a join that read them before is made again.
+        if meeting.audioFileName == nil, !meeting.audioParts.isEmpty {
+            let parts = meeting.audioParts.map { (Storage.audio.appending(path: $0.file), $0.offset) }
+            try await Task.detached(priority: .userInitiated) {
+                try AudioSilencer.silence(parts: parts, ranges: ranges)
+            }.value
+            AlwaysOnPartsLedger.silenced(meeting.id)
+            guard meeting.audioFileName != nil else { return }
+        }
+        guard let name = meeting.audioFileName else { return }
         let url = Storage.audio.appending(path: name)
         guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else { return }
         try await Task.detached(priority: .userInitiated) {
@@ -344,6 +357,8 @@ enum RedactionEngine {
         StudyStore.purge(meeting, context: context)
         TopicStore.purgeAI(meeting, context: context)
         ChatStore.purge(meetingID: meeting.id, title: meeting.title, deleted: false, context: context)
+        // Your day paraphrases the day's transcripts, like a guide: it goes whole
+        DayNoteStore.purge(meetingID: meeting.id, context: context)
         // The notebook page's done marks are hashes of items in the notes: one
         // whose item was just rewritten (or flagged) no longer matches and goes
         NotebookItems.pruneDone(meeting, context: context)

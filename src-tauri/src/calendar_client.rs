@@ -34,6 +34,13 @@ pub struct CalendarEventNative {
     /// Attendees with display names (EKParticipant), organizer included
     #[serde(default)]
     pub participants: Vec<CalendarParticipant>,
+    /// `calendarItemExternalIdentifier`: the same on every device for
+    /// iCloud, Exchange, Google and CalDAV calendars (Today's event key)
+    #[serde(default)]
+    pub external_id: Option<String>,
+    /// Your own `participantStatus` on the invite (3 = declined), if you're on it
+    #[serde(default)]
+    pub self_status: Option<i64>,
 }
 
 /// A person on a calendar invite.
@@ -387,6 +394,9 @@ impl CalendarClient {
                 // Get event ID
                 let event_id_obj: *mut Object = msg_send![event, eventIdentifier];
                 let event_id = nsstring_to_rust(event_id_obj);
+                // The same event's id on every device (Today, docs/AUTO_RECORDING.md §6.2)
+                let external_obj: *mut Object = msg_send![event, calendarItemExternalIdentifier];
+                let external_id = Some(nsstring_to_rust(external_obj)).filter(|s| !s.is_empty());
 
                 // Get start/end dates
                 let start_obj: *mut Object = msg_send![event, startDate];
@@ -455,8 +465,21 @@ impl CalendarClient {
                     })
                 };
 
+                // Your own answer (EKParticipantStatus) on the invite
+                let own_status = |p: *mut Object| -> Option<i64> {
+                    if p.is_null() {
+                        return None;
+                    }
+                    let is_self: BOOL = msg_send![p, isCurrentUser];
+                    if is_self != YES {
+                        return None;
+                    }
+                    let status: i64 = msg_send![p, participantStatus];
+                    Some(status)
+                };
                 let mut participants: Vec<CalendarParticipant> = Vec::new();
                 let organizer_obj: *mut Object = msg_send![event, organizer];
+                let mut self_status: Option<i64> = own_status(organizer_obj);
                 if let Some(org) = read_participant(organizer_obj, true) {
                     participants.push(org);
                 }
@@ -465,6 +488,10 @@ impl CalendarClient {
                     let att_count: usize = msg_send![attendees_array, count];
                     for j in 0..att_count {
                         let attendee: *mut Object = msg_send![attendees_array, objectAtIndex: j];
+                        // An attendee's own answer wins over the organizer's
+                        if let Some(s) = own_status(attendee) {
+                            self_status = Some(s);
+                        }
                         if let Some(p) = read_participant(attendee, false) {
                             if let Some(existing) = participants.iter_mut().find(|e| e.email == p.email) {
                                 existing.name = existing.name.take().or(p.name);
@@ -493,6 +520,8 @@ impl CalendarClient {
                     meeting_url,
                     notes,
                     participants,
+                    external_id,
+                    self_status,
                 });
             }
 
@@ -695,6 +724,8 @@ mod tests {
             meeting_url: None,
             notes: None,
             participants: Vec::new(),
+            external_id: None,
+            self_status: None,
         }
     }
 

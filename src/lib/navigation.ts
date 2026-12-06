@@ -4,7 +4,7 @@
 // "Set up AI" notices open Settings → AI), open Help, or focus the one
 // search field, without prop drilling. The shell listens.
 
-export type SettingsCategory = "recording" | "transcription" | "ai" | "sync" | "storage" | "subscription" | "about";
+export type SettingsCategory = "general" | "recording" | "transcription" | "ai" | "sync" | "storage" | "subscription" | "about";
 
 const OPEN_SETTINGS_EVENT = "nf:open-settings";
 
@@ -217,4 +217,22 @@ export function onMakeLessonRequest(fn: (req: MakeLessonRequest) => void): () =>
     };
     window.addEventListener(MAKE_LESSON_EVENT, handler);
     return () => window.removeEventListener(MAKE_LESSON_EVENT, handler);
+}
+
+// ── Open a recording (Today's Recorded, a Your day link) ────────────────
+
+const OPEN_RECORDING_EVENT = "nf:open-recording";
+
+/** Open Recordings on this recording. */
+export function openRecording(meetingId: string): void {
+    window.dispatchEvent(new CustomEvent<string>(OPEN_RECORDING_EVENT, { detail: meetingId }));
+}
+
+export function onOpenRecording(fn: (meetingId: string) => void): () => void {
+    const handler = (e: Event) => {
+        const id = (e as CustomEvent<string>).detail;
+        if (id) fn(id);
+    };
+    window.addEventListener(OPEN_RECORDING_EVENT, handler);
+    return () => window.removeEventListener(OPEN_RECORDING_EVENT, handler);
 }

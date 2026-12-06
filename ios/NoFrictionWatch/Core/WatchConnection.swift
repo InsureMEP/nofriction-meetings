@@ -19,6 +19,15 @@ final class WatchConnection: NSObject, RecordingTransport {
     /// The iPhone's recent notebooks, for the Record flow's notebook step.
     /// Empty until the iPhone has sent a list (then only None is offered).
     private(set) var recentNotebooks: [String] = []
+    /// The iPhone app imports Always on parts (its context `caps` has
+    /// `alwaysOn1`). Always on is offered only then (docs/AUTO_RECORDING.md §8.1).
+    private(set) var acceptsAlwaysOn = false
+    /// Today's meetings the iPhone sent (§8.5), titles cut to 80 characters
+    private(set) var todayPlan: [WatchTodayItem] = []
+    /// The iPhone's quiet hours (`"off"` or `"HH:MM-HH:MM"`)
+    private(set) var quietHours = QuietHours.off
+    /// The context changed (Today notifications are planned again)
+    @ObservationIgnored var onContext: (() -> Void)?
     @ObservationIgnored var queue: WatchTransferQueue?
     @ObservationIgnored private let session: WCSession? = WCSession.isSupported() ? .default : nil
 
@@ -46,6 +55,24 @@ final class WatchConnection: NSObject, RecordingTransport {
 
     func transferFile(_ url: URL, metadata: [String: Any]) {
         session?.transferFile(url, metadata: metadata)
+    }
+
+    /// The **On Apple Watch** switch (§8.5): the iPhone applies it as a
+    /// change made by hand and sends the context again.
+    func sendTodayChange(id: String, onWatch: Bool) {
+        guard canTransfer else { return }
+        session?.transferUserInfo(WatchTodayItem.change(id: id, onWatch: onWatch))
+    }
+
+    private func apply(_ context: [String: Any]) {
+        setNotebooks(WatchTransfer.notebooks(fromContext: context))
+        #if DEBUG
+        if demoNotebooks != nil { return }
+        #endif
+        acceptsAlwaysOn = WatchTransfer.acceptsAlwaysOn(context)
+        todayPlan = WatchTodayItem.items(fromContext: context)
+        quietHours = WatchTransfer.quietHours(fromContext: context)
+        onContext?()
     }
 
     #if DEBUG
@@ -80,22 +107,30 @@ extension WatchConnection: WCSessionDelegate {
         let ok = state == .activated
         let installed = session.isCompanionAppInstalled
         let reachable = session.isReachable
-        // The latest list the iPhone sent, also while this app wasn't running
-        let notebooks = WatchTransfer.notebooks(fromContext: session.receivedApplicationContext)
+        // The latest context the iPhone sent, also while this app wasn't running
+        let context = Self.plist(session.receivedApplicationContext)
         Task { @MainActor in
             self.activated = ok
             self.companionInstalled = installed
             self.reachable = reachable
-            self.setNotebooks(notebooks)
+            self.apply(context.value)
             self.queue?.sendPending()
         }
     }
 
     /// The iPhone's recent notebook names changed (names only).
     nonisolated func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
-        let notebooks = WatchTransfer.notebooks(fromContext: applicationContext)
-        Task { @MainActor in self.setNotebooks(notebooks) }
+        let context = Self.plist(applicationContext)
+        Task { @MainActor in
+            self.apply(context.value)
+            // An iPhone that now takes Always on parts gets the waiting ones
+            self.queue?.sendPending()
+        }
     }
+
+    /// A property list crossing to the main actor (plist values only).
+    private struct Plist: @unchecked Sendable { let value: [String: Any] }
+    nonisolated private static func plist(_ value: [String: Any]) -> Plist { Plist(value: value) }
 
     nonisolated func session(_ session: WCSession, didFinish fileTransfer: WCSessionFileTransfer, error: Error?) {
         guard let key = Self.part(fileTransfer.file.metadata) else { return }

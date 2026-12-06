@@ -1,5 +1,5 @@
-// Settings: Recording, Transcription, AI, Sync, Subscription (Mac App
-// Store build), About. Decisions the app can make for the user are not here:
+// Settings: Recording (with Open at login under Starting), Transcription, AI, Sync, Subscription
+// (Mac App Store build), About. Decisions the app can make for the user are not here:
 // the silence that ends a recording is 3 minutes, what is captured follows
 // the permissions, notes are made automatically once AI is set up.
 
@@ -14,6 +14,7 @@ import { TranscriptionSettings } from "./TranscriptionSettings";
 import { SubscriptionSettings } from "./SubscriptionSettings";
 import { SyncSettings } from "./SyncSettings";
 import { StorageSettings } from "./StorageSettings";
+import { OpenAtLoginRow, PlanTodayRow, TodaySettings } from "./TodaySettings";
 import { isProRequiredError, useCapabilities, useIsPro, withPro, PRIVACY_URL, SUPPORT_EMAIL, SUPPORT_URL, TERMS_URL } from "../../lib/build";
 import { openHelp, type SettingsCategory } from "../../lib/navigation";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -275,6 +276,9 @@ function RecordingSettings({ showToast }: { showToast: (text: string, error?: bo
 
             <section className="settings-section">
                 <h3>Starting</h3>
+                {/* Today (docs/AUTO_RECORDING.md §5.1) */}
+                <PlanTodayRow showToast={showToast} />
+                <OpenAtLoginRow showToast={showToast} />
                 <div className="settings-row">
                     <div className="settings-label">
                         <span className="label-main">Remind me when something starts</span>
@@ -302,9 +306,10 @@ function RecordingSettings({ showToast }: { showToast: (text: string, error?: bo
                 </div>
                 <div className="settings-row">
                     <div className="settings-label">
-                        <span className="label-main">Record by itself</span>
+                        <span className="label-main">Record usual notebooks and calls by itself</span>
                         <span className="label-sub">
-                            Records instead of asking, and tells you it did. Tell people you're recording.
+                            Records instead of asking, and tells you it did. Calendar meetings are recorded by Today. Tell people
+                            you're recording.
                         </span>
                     </div>
                     <div
@@ -312,7 +317,7 @@ function RecordingSettings({ showToast }: { showToast: (text: string, error?: bo
                         onClick={() => saveStarting(AUTO_START_SETTING, !autoStart, setAutoStart)}
                         role="switch"
                         aria-checked={autoStart}
-                        aria-label="Record by itself"
+                        aria-label="Record usual notebooks and calls by itself"
                         tabIndex={0}
                         onKeyDown={(e) => {
                             if (e.key === " " || e.key === "Enter") {
@@ -354,6 +359,9 @@ function RecordingSettings({ showToast }: { showToast: (text: string, error?: bo
                     </div>
                 </div>
             </section>
+
+            {/* Rules, Always on, Quiet hours, Keep Always on for, the recording notice */}
+            <TodaySettings showToast={showToast} />
 
             <section className="settings-section">
                 <h3>Export</h3>

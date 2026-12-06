@@ -23,6 +23,8 @@ final class SyncCenter {
     @ObservationIgnored private weak var redactions: RedactionCenter?
     @ObservationIgnored private weak var screenCapture: ScreenCaptureCenter?
     @ObservationIgnored private var lastAutomatic: Date?
+    /// After each Sync now: Today's plan and rules may have changed
+    @ObservationIgnored var afterSync: (() -> Void)?
 
     init(context: ModelContext, isPro: @escaping () -> Bool, redactions: RedactionCenter?, screenCapture: ScreenCaptureCenter?) {
         self.context = context
@@ -68,6 +70,7 @@ final class SyncCenter {
         }
         reload()
         status = failure.map(Status.failed) ?? .idle
+        afterSync?()
     }
 
     func pair(_ raw: String) async throws {

@@ -164,6 +164,10 @@ these rules apply.
 - **Subscriptions:** noFriction Pro, `com.nofriction.meetings.pro.monthly`
   ($0.99/month) and `.pro.yearly` ($5.99/year), 1-week free trial each, USA
   only, Family Sharing off. Recording and microphone transcription stay free; Pro list in docs/PRO.md (owner decision 2026-10-10).
+  Also free: Today, Always on, rules, quiet hours, Open at login, Copy
+  recording notice, the Live Activity and controls, the watch complication.
+  Pro: Your day (`your_day`) and Today on both devices (part of Sync)
+  (docs/AUTO_RECORDING.md §10.2).
 - **Delete and Strike must purge everywhere.** The checklist is in
   `docs/REDACTION.md`. Any new place that stores transcript or screen text must
   be added to that purge.
@@ -180,15 +184,19 @@ these rules apply.
   rules: `docs/design/FADELL_V2.md`; owner request 2026-11-12):
   - **A recording never starts by itself unless the user turned that on.**
     Up next only offers (a card, the tray's first item, a notification);
-    **Record by itself** (`auto_start_recording`) is off by default and its
-    setting says "Tell people you're recording." A call that was on when a
+    **Record by itself** (`auto_start_recording`; the row is labeled
+    **Record usual notebooks and calls by itself**) is off by default and
+    its setting says "Tell people you're recording." A call that was on when a
     recording stopped must not start another (`up_next::CallTracker`).
   - **No AI runs by itself while recording.** The note field keeps what is
     typed; notes are made after Stop. Don't bring back live AI cards or
     anything that asks the AI on a timer or on what is said. Automatic
     notes wait until no recording is running
     (`meeting_notes::run::after_stop`; iPhone `AutoNotes`, which checks
-    before every request). Two things the user starts themselves may run
+    before every request). An open Always on conversation counts as a
+    recording; Always on listening with nobody talking doesn't
+    (`recording_state::Active::records_now`; iPhone
+    `AlwaysOnController.conversationID`). Two things the user starts themselves may run
     during a recording: **Make notes** for another recording, and **Ask**
     (owner decision 2026-11-17: "i want to be able to immediately ask
     about things that are being talked about").
@@ -408,6 +416,13 @@ these rules apply.
     by itself: the **Start Recording** shortcut opens the app first, and a
     request made during first-run setup is dropped. What the iPhone does
     differently and what was never run on a device: FADELL_V2.md §9.
+    Exception, Today and Always on (docs/AUTO_RECORDING.md §7.3): only when
+    the owner turned them on and accepted their notice on this device,
+    Today starts a ticked meeting in the foreground or under Always on (no
+    notice-free path: `TodayStore` and `AlwaysOnController` refuse, and so
+    do the controls' intents), and Always on comes back on only at a
+    foreground launch. Today's notification permission is asked after its
+    notice's **Continue**.
 - Two Mac flavors must always build: the default (Developer ID DMG) and
   `--features mas` (sandboxed Mac App Store build). In `mas`: no ffmpeg,
   Accessibility, osascript, shell plugin or `.env`; Pro gating goes through

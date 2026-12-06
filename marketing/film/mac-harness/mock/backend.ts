@@ -42,6 +42,12 @@ const AI_OPENAI = flags.get("ai") === "openai";
 let openaiConsent = false;
 // ?upnext=routine | calendar | call: something is starting (the Up next card)
 const UP_NEXT = flags.get("upnext");
+// ?today=4: Plan today from my calendar is on, with four meetings (recorded,
+// recording, planned with a call link, missed); ?today=0 on with none
+const TODAY_N = flags.has("today") ? Math.max(0, Number(flags.get("today")) || 0) : null;
+// ?alwayson=1: Always on is listening (lines stream in), with three of
+// today's conversations in Recordings → Always on
+const ALWAYS_ON = flags.get("alwayson") === "1";
 
 const PRODUCTS = [
     { id: "com.nofriction.meetings.pro.monthly", displayName: "Pro Monthly", description: "AI notes, summaries and reviews, monthly", displayPrice: "$0.99", period: "1 month", periodUnit: "month", periodValue: 1, introOffer: "1 week free" },
@@ -79,6 +85,8 @@ interface MeetingRow {
     planned_minutes: number | null;
     class_name: string | null;
     recording_kind: Kind;
+    /** null = the owner; "today", "up_next", "always_on" */
+    started_by?: string | null;
 }
 
 interface Marker {
@@ -767,6 +775,158 @@ function notebookReview(notebook: string) {
     };
 }
 
+// ── Today, Always on, Your day (src-tauri/src/commands/today.rs, always_on.rs) ──
+const atToday = (h: number, m: number) => {
+    const d = new Date();
+    d.setHours(h, m, 0, 0);
+    return d.toISOString();
+};
+const localDayOf = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const todayKey = () => localDayOf(new Date());
+let todayEnabled = TODAY_N !== null;
+let todayNoticeAccepted = TODAY_N !== null;
+interface MockPlanItem {
+    id: string; sync_id: string; day: string; event_key: string; event_id: string | null; title: string;
+    start_at: string; end_at: string; meeting_url: string | null; record: boolean; record_on: string; screens: string;
+    why: string; user_set: boolean; recording_kind: string | null; notebook: string | null; state: string;
+    reason: string | null; meeting_id: string | null; modified_at: string;
+}
+const planItem = (id: string, title: string, start: [number, number], end: [number, number], extra: Partial<MockPlanItem>): MockPlanItem => ({
+    id, sync_id: `sync-${id}`, day: todayKey(), event_key: `x:EXT-${id}@${atToday(...start)}`, event_id: `EV-${id}`, title,
+    start_at: atToday(...start), end_at: atToday(...end), meeting_url: null, record: true, record_on: "mac", screens: "none",
+    why: "none", user_set: false, recording_kind: "meeting", notebook: null, state: "planned", reason: null, meeting_id: null,
+    modified_at: new Date().toISOString(), ...extra,
+});
+const TODAY_ALL: MockPlanItem[] = [
+    planItem("t-standup", "Acme standup", [8, 30], [9, 30], { state: "recorded", why: "recorded_before", notebook: "Acme project", meeting_id: "m-acme-sync" }),
+    planItem("t-dana", "1:1 with Dana", [9, 15], [9, 45], { state: "missed", reason: "overlap", why: "picked", user_set: true }),
+    planItem("t-sync", "Northwind weekly sync", [10, 0], [10, 45], { state: "recording", why: "call_link", meeting_url: "https://zoom.us/j/555", screens: "window" }),
+    planItem("t-design", "Design review: onboarding", [13, 0], [13, 30], { why: "call_link", meeting_url: "https://meet.google.com/abc-defg-hij", screens: "window", notebook: "Acme project" }),
+    planItem("t-focus", "Focus time", [15, 0], [17, 0], { record: false, why: "none" }),
+    planItem("t-dentist", "Dentist", [17, 30], [18, 0], { record: false, why: "declined", recording_kind: "personal" }),
+];
+const todayItems: MockPlanItem[] = TODAY_ALL.slice(0, Math.min(TODAY_N ?? 0, TODAY_ALL.length));
+const todayRules: any[] = [];
+const todayView = () => {
+    const want = flags.get("people");
+    const n = want === "none" || want === "solo" ? 0 : Math.max(0, Math.min(CAST.length, Number(want ?? 3) || 3));
+    const people: Record<string, { email: string; name: string }[]> = {};
+    for (const it of todayItems) if (it.meeting_url) people[it.id] = CAST.slice(0, n).map(([name, , email]) => ({ name, email }));
+    return {
+        day: todayKey(),
+        enabled: todayEnabled,
+        items: todayEnabled ? todayItems.slice().sort((x, y) => Date.parse(x.start_at) - Date.parse(y.start_at)) : [],
+        more: todayEnabled ? Math.max(0, (TODAY_N ?? 0) - TODAY_ALL.length) : 0,
+        error: null,
+        people,
+        // ?paired=1: Today syncs with an iPhone (Record on shows)
+        paired: flags.get("paired") === "1",
+        // ?nowindow=1: the recording item's Meeting window wasn't found (§11)
+        window_not_found: flags.get("nowindow") === "1" ? todayItems.filter((i) => i.state === "recording").map((i) => i.id) : [],
+    };
+};
+// The recorded Today item's recording says it recorded by itself
+if (todayItems.some((i) => i.meeting_id === "m-acme-sync")) {
+    const m = meetings.find((x) => x.id === "m-acme-sync");
+    if (m) m.started_by = "today";
+}
+
+/** Always on: on and listening with ?alwayson=1 */
+const ao = {
+    enabled: ALWAYS_ON,
+    notice: ALWAYS_ON,
+    state: ALWAYS_ON ? "listening" : "off",
+    reason: null as string | null,
+    label: null as string | null,
+    conversation: null as string | null,
+    quiet: "off",
+    keep: "forever",
+    timer: 0,
+    levelTimer: 0,
+    line: 0,
+};
+let recordingNotice = "This meeting is recorded and transcribed with noFriction.";
+let loginItem = "not_registered";
+const yourDays = new Map<string, any>();
+
+// Three of today's Always on conversations, in the Always on notebook
+if (ALWAYS_ON) {
+    const convs: [string, number, number, number][] = [
+        ["Always on — 7:52 AM", 7, 52, 1260],
+        ["Always on — 8:20 AM", 8, 20, 540],
+        ["Always on — 9:41 AM", 9, 41, 1980],
+    ];
+    convs.forEach(([title, h, m, secs], i) => {
+        const start = atToday(h, m);
+        meetings.push({
+            id: `ao-${i + 1}`, title, started_at: start, ended_at: new Date(Date.parse(start) + secs * 1000).toISOString(),
+            duration_seconds: secs, calendar_event_id: null, planned_minutes: null, class_name: "Always on", recording_kind: "personal", started_by: "always_on",
+        });
+    });
+}
+
+function aoView() {
+    return {
+        enabled: ao.enabled, notice_accepted: ao.notice, state: ao.state, reason: ao.reason, label: ao.label,
+        conversation: ao.conversation, conversation_started: null, waiting_lines: 0, paused_until: null, quiet_hours: ao.quiet, keep: ao.keep, not_removed: 0,
+    };
+}
+/** Always on's lines: the Personal script, one every few seconds, again and again */
+function aoListen() {
+    window.clearInterval(ao.timer);
+    if (ao.state !== "listening") return;
+    const lines = LIVE_SCRIPTS.personal.lines;
+    const say = () => {
+        if (live && !live.stopped) return; // a recording has the microphone
+        const line = lines[ao.line++ % lines.length];
+        if (!ao.conversation) {
+            ao.conversation = "ao-live";
+            if (!meetingById("ao-live")) {
+                meetings.unshift({
+                    id: "ao-live", title: "Always on — " + new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }),
+                    started_at: new Date().toISOString(), ended_at: null, duration_seconds: null, calendar_event_id: null,
+                    planned_minutes: null, class_name: "Always on", recording_kind: "personal", started_by: "always_on",
+                });
+            }
+            emitEvent("always_on_changed", null);
+        }
+        emitEvent("live_transcript", { text: line.text, is_final: true, confidence: 0.93, start: Date.now() / 1000, duration: 2, speaker: line.speaker, utterance_id: `ao-${ao.line}` });
+    };
+    window.setTimeout(say, 900);
+    ao.timer = window.setInterval(say, 3200);
+    // The level meter (always_on_level): speech-like level while lines stream
+    window.clearInterval(ao.levelTimer);
+    ao.levelTimer = window.setInterval(() => {
+        if (ao.state !== "listening" || (live && !live.stopped)) return;
+        emitEvent("always_on_level", { level: 0.35 + Math.random() * 0.45 });
+    }, 120);
+}
+if (ALWAYS_ON) window.setTimeout(aoListen, 1500);
+
+function yourDayMake(day: string) {
+    if (!isPro) throw "PRO_REQUIRED: AI notes, summaries, chat and briefings are part of noFriction Pro.";
+    const ofDay = meetings.filter((m) => localDayOf(new Date(m.started_at)) === day && m.ended_at);
+    if (ofDay.length === 0) throw "NO_RECORDINGS: No recordings this day";
+    const lines = ofDay.slice(0, 6).map((m, i) => `- ${m.title}: ${m.started_by === "always_on" ? "a conversation" : "the meeting"} [${i + 1}](recording:${m.id})`);
+    const note = {
+        day,
+        markdown: [
+            "## Decided",
+            "- Ship the onboarding changes on Thursday [1](recording:" + ofDay[0].id + ")",
+            "## To do",
+            "- Send Dana the launch checklist",
+            "- Book the follow-up visit",
+            "## Conversations and meetings",
+            ...lines,
+        ].join("\n"),
+        created_at: new Date().toISOString(),
+        removed: false,
+        sources: ofDay.slice(0, 40).map((m) => ({ meeting_id: m.id, title: m.title, started_at: m.started_at, duration_seconds: m.duration_seconds ?? 0, started_by: m.started_by ?? null })),
+    };
+    yourDays.set(day, note);
+    return new Promise((r) => setTimeout(() => { emitEvent("your_day_changed", { day }); r(note); }, 1200));
+}
+
 // ── Up next (src-tauri/src/up_next.rs) ──────────────────────────────────
 
 let upNextDismissed = false;
@@ -994,6 +1154,135 @@ function handle(cmd: string, args: Args): unknown {
             upNextDismissed = true;
             emitEvent("up_next", null);
             return null;
+        // Today (commands/today.rs)
+        case "today_get":
+        case "today_refresh":
+            return todayView();
+        case "today_set_item": {
+            const it = todayItems.find((i) => i.id === a.id);
+            if (!it) throw "NOT_FOUND: that meeting isn't on today's list";
+            const p = a.patch ?? {};
+            if (it.state !== "planned" && (p.record !== undefined || p.screens !== undefined)) throw "ALREADY_STARTED: that meeting already started";
+            if (p.record !== undefined) {
+                it.record = !!p.record;
+                if (it.record) it.why = "picked";
+            }
+            if (p.screens) it.screens = p.screens;
+            if (p.record_on) {
+                if (p.record_on !== "mac" && flags.get("paired") !== "1") throw "INVALID: record_on";
+                it.record_on = p.record_on;
+            }
+            if (p.kind) it.recording_kind = p.kind;
+            if (p.notebook !== undefined) it.notebook = p.notebook || null;
+            it.user_set = true;
+            emitEvent("today_changed", null);
+            return { ...it };
+        }
+        case "today_set_enabled":
+            if (a.enabled && !a.noticeAccepted && !todayNoticeAccepted) throw "NOTICE_REQUIRED: the notice must be accepted first";
+            if (a.enabled && a.noticeAccepted) todayNoticeAccepted = true;
+            todayEnabled = !!a.enabled;
+            if (todayEnabled && todayItems.length === 0 && TODAY_N === null) todayItems.push(...TODAY_ALL.slice(2, 5));
+            emitEvent("today_changed", null);
+            return todayView();
+        case "today_rules_list":
+            return todayRules.slice();
+        case "today_rule_add": {
+            const r = a.rule ?? {};
+            const label = r.kind === "call_link" ? "Meetings with a call link" : r.kind === "person" ? r.label ?? r.value : todayItems.find((i) => i.event_key.includes(`EXT-${String(r.value).replace(/^EXT-/, "")}`))?.title ?? "This series";
+            const existing = todayRules.findIndex((x) => x.kind === r.kind && x.value === (r.value ?? ""));
+            const rule = { id: `rule-${todayRules.length + 1}`, sync_id: `rs-${todayRules.length + 1}`, kind: r.kind, value: r.value ?? "", label, action: r.action, record_on: "mac", screens: "none", created_at: new Date().toISOString(), modified_at: new Date().toISOString() };
+            if (existing >= 0) todayRules[existing] = rule;
+            else todayRules.push(rule);
+            emitEvent("today_changed", null);
+            return rule;
+        }
+        case "today_rule_delete": {
+            const i = todayRules.findIndex((x) => x.id === a.id);
+            if (i < 0) throw "NOT_FOUND: that rule doesn't exist";
+            todayRules.splice(i, 1);
+            return null;
+        }
+        case "meeting_apps_installed":
+            return [
+                { name: "Zoom", for_meet: false },
+                { name: "Microsoft Teams", for_meet: false },
+                { name: "Safari", for_meet: true },
+            ];
+        // Always on (commands/always_on.rs)
+        case "always_on_status":
+            return aoView();
+        case "always_on_set":
+            if (a.enabled) {
+                if (!a.noticeAccepted && !ao.notice) throw "NOTICE_REQUIRED: the notice must be accepted first";
+                if (FIRST_RUN) throw "MODEL_MISSING: Always on needs the speech model";
+                ao.notice = true;
+                ao.enabled = true;
+                ao.state = "listening";
+                ao.reason = ao.label = null;
+                aoListen();
+            } else {
+                ao.enabled = false;
+                ao.state = "off";
+                ao.conversation = null;
+                aoListen();
+            }
+            emitEvent("always_on_changed", null);
+            return aoView();
+        case "always_on_pause":
+            if (!ao.enabled) throw "OFF: Always on is off";
+            ao.state = "paused";
+            ao.reason = "owner";
+            ao.label = "Paused";
+            ao.conversation = null;
+            aoListen();
+            emitEvent("always_on_changed", null);
+            return aoView();
+        case "always_on_resume":
+            if (!ao.enabled) throw "OFF: Always on is off";
+            ao.state = "listening";
+            ao.reason = ao.label = null;
+            aoListen();
+            emitEvent("always_on_changed", null);
+            return aoView();
+        case "quiet_hours_set": {
+            const v = String(a.value ?? "").trim();
+            if (v !== "off" && !/^\d\d:\d\d-\d\d:\d\d$/.test(v)) throw "INVALID: quiet_hours";
+            ao.quiet = v;
+            return v;
+        }
+        case "always_on_keep_preview":
+            return a.value === "forever" ? 0 : a.value === "7" ? 2 : 0;
+        case "always_on_keep_set":
+            ao.keep = a.value;
+            return { keep: a.value, removed: 0, failed: 0, waiting: false };
+        // The recording notice, Open at login
+        case "recording_notice_get":
+            return recordingNotice;
+        case "recording_notice_set": {
+            const t = String(a.text ?? "").trim();
+            if (!t || [...t].length > 280) throw "INVALID: notice";
+            recordingNotice = t;
+            return t;
+        }
+        case "recording_notice_copy":
+            return null;
+        case "recording_opened":
+            return null;
+        case "login_item_status":
+            return loginItem;
+        case "login_item_set":
+            loginItem = a.enabled ? "enabled" : "not_registered";
+            return loginItem;
+        // Your day (commands/always_on.rs)
+        case "your_day_get":
+            return yourDays.get(a.day) ?? null;
+        case "your_day_make":
+            return yourDayMake(a.day);
+        case "request_calendar_access":
+            return true;
+        case "open_system_settings":
+            return null;
 
         // Notes being made
         case "get_notes_status":
@@ -1155,6 +1444,20 @@ function handle(cmd: string, args: Args): unknown {
             return m;
         }
         case "add_note": {
+            // Always on: into the current conversation, starting one if none is open
+            if ((!live || live.stopped) && ao.state === "listening") {
+                if (!ao.conversation) {
+                    ao.conversation = "ao-live";
+                    if (!meetingById("ao-live")) {
+                        meetings.unshift({ id: "ao-live", title: "Always on — now", started_at: new Date().toISOString(), ended_at: null, duration_seconds: null, calendar_event_id: null, planned_minutes: null, class_name: "Always on", recording_kind: "personal", started_by: "always_on" });
+                    }
+                }
+                const row = meetingById(ao.conversation)!;
+                const m: Marker = { id: `${row.id}-mk${markers.length + 1}`, meeting_id: row.id, ts: new Date().toISOString(), kind: "note", note: String(a.text ?? "").trim(), created_at: new Date().toISOString(), offset_ms: Date.now() - Date.parse(row.started_at) };
+                markers.push(m);
+                emitEvent("note_added", m);
+                return m;
+            }
             if (!live || live.stopped) throw "Start a recording to type a note.";
             const m: Marker = {
                 id: `${live.id}-mk${markers.length + 1}`,
@@ -1199,8 +1502,12 @@ function handle(cmd: string, args: Args): unknown {
         }
 
         // Recording
-        case "start_recording":
-            return startFromPlan(a.plan ?? null);
+        case "start_recording": {
+            const id = startFromPlan(a.plan ?? null);
+            // As start_recording_core does, for every start (docs/AUTO_RECORDING.md §6.5)
+            emitEvent("recording-started", { meetingId: id, startedBy: null, planItemId: null });
+            return id;
+        }
         case "stop_recording": {
             const stopped = live && !live.stopped ? live.id : null;
             stopLive();

@@ -14,6 +14,12 @@ struct RootView: View {
     @Environment(Store.self) private var store
     @Environment(AISettings.self) private var aiSettings
     @Environment(AutoNotes.self) private var autoNotes
+    /// Today and Always on (docs/AUTO_RECORDING.md §7)
+    @Environment(TodayStore.self) private var today
+    @Environment(TodayScheduler.self) private var scheduler
+    @Environment(AlwaysOnController.self) private var alwaysOn
+    @Environment(ScreenCaptureCenter.self) private var screenCapture
+    @AppStorage("alwaysOnKeepLastRun") private var keepLastRun = 0.0
     @AppStorage(Onboarding.completedKey) private var onboardingCompleted = false
 
     /// Record · Recordings · Chat · Settings. People live under Recordings.
@@ -49,6 +55,41 @@ struct RootView: View {
             redactions.recover(context: context)
             // Storage → Keep audio for: older audio goes (never with the default, Forever)
             Task { await SpacePrune.applyRetention(context: context, session: session, redactions: redactions) }
+            // A finished Always on conversation gets its notes like any recording. They wait
+            // while something is recorded: a recording, or an open conversation (Always on
+            // listening to silence records nothing)
+            let live = session, listener = alwaysOn
+            let recordingNow: @MainActor @Sendable () -> Bool = { live.phase != .idle || listener.conversationID != nil }
+            listener.onConversationFinished = { [autoNotes, store, aiSettings, context] meeting in
+                autoNotes.recordingStopped(meeting, isPro: store.isPro, endpoint: aiSettings.endpoint(), context: context,
+                                           isRecording: recordingNow)
+            }
+            // …and so does one made from the Apple Watch's Always on parts
+            watchImporter.alwaysOn?.onConversationFinished = { [autoNotes, store, aiSettings, context] meeting in
+                autoNotes.recordingStopped(meeting, isPro: store.isPro, endpoint: aiSettings.endpoint(), context: context,
+                                           isRecording: recordingNow)
+            }
+            // Your day by itself (§5.7): for yesterday once today's plan is made, and for
+            // the evening's day when quiet hours start
+            today.onPlanned = { [store, aiSettings, context] day in
+                YourDayAuto.shared.run(days: YourDayAuto.dueDays(today: day, lastPlanDay: day, quietStartedAt: nil),
+                                       isPro: store.isPro, endpoint: aiSettings.endpoint(), context: context, isRecording: recordingNow)
+            }
+            let quietHoursStarted: (Date) -> Void = { [store, aiSettings, context] at in
+                YourDayAuto.shared.run(days: YourDayAuto.dueDays(today: TodayPlan.localDay(at), lastPlanDay: nil, quietStartedAt: at),
+                                       isPro: store.isPro, endpoint: aiSettings.endpoint(), context: context, isRecording: recordingNow)
+            }
+            // Seen by Always on when it stops for them, and by Today's checks when Always on is off
+            listener.onQuietHoursStarted = quietHoursStarted
+            scheduler.onQuietHoursStarted = quietHoursStarted
+            // Today: the day's plan at launch, then the checks while in front
+            today.planIfDue(.launch, inFront: scenePhase == .active)
+            Task { await scheduler.sceneChanged(active: scenePhase == .active) }
+            // Keep Always on for: 90 seconds after launch, then once a day
+            Task {
+                try? await Task.sleep(for: .seconds(90))
+                applyAlwaysOnKeep()
+            }
             #if DEBUG
             DemoData.seedIfRequested(context)
             DemoData.seedWatchDemoIfRequested(context)
@@ -81,6 +122,25 @@ struct RootView: View {
             session.sceneDidChange(active: phase == .active)
             // The routine's reminders for the next days (never asks for permission here)
             if phase == .active { planReminders() }
+            // Today: plan if it's the first time today, start what's due, check every 15 s while in front
+            Task { await scheduler.sceneChanged(active: phase == .active) }
+            if phase == .active {
+                // A recording or Always on running without its Live Activity
+                RecordingActivityCenter.shared.restartIfMissing()
+                if Date().timeIntervalSince1970 - keepLastRun > 86_400 { applyAlwaysOnKeep() }
+            }
+        }
+        // A Today notification's tap: record that meeting, no sheet
+        .onChange(of: router.todayStartRequested) { _, id in
+            guard let id else { return }
+            router.todayStartRequested = nil
+            Task { await scheduler.notificationTapped(itemID: id) }
+        }
+        // "Tap to turn it back on"
+        .onChange(of: router.alwaysOnResumeRequested) { _, asked in
+            guard asked else { return }
+            router.alwaysOnResumeRequested = false
+            Task { try? await alwaysOn.turnOn() }
         }
     }
 
@@ -101,6 +161,13 @@ struct RootView: View {
         }
         // It may have made, or kept, a routine
         planReminders()
+    }
+
+    /// Keep Always on for: older conversations go (never while recording).
+    private func applyAlwaysOnKeep() {
+        keepLastRun = Date().timeIntervalSince1970
+        SpacePrune.applyAlwaysOnKeep(context: context, session: session, alwaysOn: alwaysOn,
+                                     redactions: redactions, screenCapture: screenCapture)
     }
 
     private func planReminders() {

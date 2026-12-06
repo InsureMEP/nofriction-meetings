@@ -29,6 +29,24 @@ pub fn accept_final(text: &str) -> Option<String> {
     }
 }
 
+/// Which recording a transcribed segment is saved under (docs/AUTO_RECORDING.md
+/// §6.7): a recording's fixed id, or Always on's current conversation
+/// (created at its first kept segment; None = not stored).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MeetingResolver {
+    Fixed(String),
+    AlwaysOn,
+}
+
+impl MeetingResolver {
+    pub fn resolve(&self, segment_start: chrono::DateTime<chrono::Utc>) -> Option<String> {
+        match self {
+            MeetingResolver::Fixed(id) => Some(id.clone()),
+            MeetingResolver::AlwaysOn => crate::always_on::live::conversation_for(segment_start),
+        }
+    }
+}
+
 /// Core trait for all transcription providers
 #[async_trait]
 pub trait TranscriptionProvider: Send + Sync {
@@ -47,12 +65,12 @@ pub trait TranscriptionProvider: Send + Sync {
     /// Update API Key configuration
     fn set_api_key(&self, key: String);
 
-    /// Set context (meeting ID, database, etc.)
+    /// Set context (which recording, database, etc.)
     fn set_context(
         &self,
         app_handle: AppHandle,
         database: Arc<DatabaseManager>,
-        meeting_id: String,
+        meeting: MeetingResolver,
         live_intel_agent: Arc<RwLock<LiveIntelAgent>>,
     );
 }
@@ -163,13 +181,13 @@ impl TranscriptionManager {
         &self,
         app_handle: AppHandle,
         database: Arc<DatabaseManager>,
-        meeting_id: String,
+        meeting: MeetingResolver,
         live_intel_agent: Arc<RwLock<LiveIntelAgent>>,
     ) {
         self.current_provider.read().set_context(
             app_handle,
             database,
-            meeting_id,
+            meeting,
             live_intel_agent,
         );
     }
@@ -185,5 +203,14 @@ mod provider_tests {
         for legacy in ["gemini", "deepgram", "gladia", "google_stt"] {
             assert!(serde_json::from_value::<ProviderType>(serde_json::json!(legacy)).is_err());
         }
+    }
+
+    #[test]
+    fn a_fixed_recording_gets_every_segment_and_always_on_none_yet() {
+        let t = chrono::Utc::now();
+        assert_eq!(MeetingResolver::Fixed("m1".into()).resolve(t).as_deref(), Some("m1"));
+        // Always on off (and no app): nothing is stored, no row is made.
+        // The row at the first kept line: always_on.rs tests
+        assert_eq!(MeetingResolver::AlwaysOn.resolve(t), None);
     }
 }

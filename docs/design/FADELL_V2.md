@@ -387,9 +387,13 @@ The three features were built for iPhone and iPad to the rules in §6
 | | Mac | iPhone and iPad |
 |---|---|---|
 | What Up next reads | Calendar, routine, call apps | Calendar and routine. An iPhone app can't see which apps use the microphone |
-| Starting by itself | **Record by itself**, off by default | Not offered. An iPhone app can't start the microphone from the background |
-| From outside the app | The tray's first item | **Start Recording** App Shortcut (Siri, Shortcuts, Action button). It opens the app, then starts with the last type and length; a request made during first-run setup is dropped |
-| Reminder | Sent by the running app, for any of the three signals | Local notifications planned from the routine for the next 7 days (at most 24 pending), so they arrive with the app closed. Calendar events send none |
+| Starting by itself | **Record by itself**, off by default | Not offered for Up next. An iPhone app can't start the microphone from the background. **Today** (below) records the meetings you tick only in the app, under Always on, or from one tap |
+| From outside the app | The tray's first item | **Start Recording** App Shortcut (Siri, Shortcuts, Action button). It opens the app, then starts with the last type and length; a request made during first-run setup is dropped. **Record** and **Always on** in Control Center, on the Lock Screen and the Action button run in the background ([AUTO_RECORDING.md](../AUTO_RECORDING.md) §7.6) |
+| Reminder | Sent by the running app, for any of the three signals | Local notifications planned from the routine for the next 7 days (at most 24 pending), so they arrive with the app closed. Calendar events send none, except Today's "<title> is starting" (at most 30 pending, time-sensitive; its tap starts the recording with no sheet) |
+| Today ([AUTO_RECORDING.md](../AUTO_RECORDING.md) §7.3) | Plan made at launch, at the window's focus and at the first 4 AM wake; records by itself with the window closed | Plan made at launch, at the foreground, and by a 04:00 background refresh when iOS runs it. Starts by itself in the app (checked every 15 s) or under Always on (same audio session); otherwise one tap. Screens: None or Ask me (**Capture screen** opens Apple's sheet). An item not started by its end − 5 min is Missed ("Not started: the app wasn't open") |
+| Always on (§7.5) | Pauses for sleep, battery, quiet hours and low disk, and resumes by itself | A pause is a stop with a notification and one tap ("Always on stopped for a call"), because iOS won't start the microphone from the background. Back on at a foreground launch only. Audio in 5-minute parts, joined per conversation; kept 7 days, then the transcript only |
+| Recording indicator | The red menu bar icon | The Live Activity ("Recording · Meeting · 12:04", "Always on · listening"; no title or text) and the system microphone dot |
+| Copy recording notice | Capture bar button and tray item | A button on the Record screen while recording (no clipboard from a Live Activity) |
 | Notification permission | Asked by macOS | Asked in context: a card on the Record tab once a routine exists, button **Continue**. Never at launch; not on a day **Not now** was tapped |
 | Automatic notes | After Stop; **Notes are ready** when done | After Stop while the app is open; no notification |
 | Deleting a typed note | Undo toast | Asks first (no Undo) |
@@ -426,6 +430,12 @@ routine's usual length counted a recording that ran 60:02 as 61 minutes,
 so a 60-minute class was offered as 90 the next week, then with no limit.
 
 **Not verified**
+
+Today and Always on on the iPhone (docs/AUTO_RECORDING.md §13.2, §13.3)
+were tested with scripted engines, audio and clocks in the Simulator
+only: a Today start from a real notification, a 04:00 background refresh,
+the Live Activity and controls on a device, an interruption by a real call
+and a day of Always on on battery are the owner's hardware checks.
 
 The Simulator has no speech recognition, calendar events of its own,
 notification delivery from a closed app, Siri or an Action button, and no

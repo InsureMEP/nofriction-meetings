@@ -49,6 +49,65 @@ struct SyncEngine {
 
     // MARK: Items from local records
 
+    // MARK: Today's items (docs/AUTO_RECORDING.md §9)
+
+    private func planRows() -> [PlanItem] { (try? context.fetch(FetchDescriptor<PlanItem>())) ?? [] }
+    private func ruleRows() -> [TodayRule] { (try? context.fetch(FetchDescriptor<TodayRule>())) ?? [] }
+
+    /// A plan item as it travels (nil for a sync id that isn't a UUID)
+    nonisolated static func planItem(_ v: TodayPlan.Item) -> SyncItem? {
+        guard let id = SyncIDs.wire(v.syncID) else { return nil }
+        return .plan(PlanSyncItem(syncID: id, day: v.day, eventKey: v.eventKey, title: v.title, start: SyncIDs.ms(v.startAt),
+                                  end: SyncIDs.ms(v.endAt), meetingURL: v.meetingURL, record: v.record, recordOn: v.recordOn.rawValue,
+                                  screens: v.screens.rawValue, why: v.why.rawValue, userSet: v.userSet, kind: v.recordingKind,
+                                  notebook: v.notebook, state: v.state.rawValue, reason: v.reason?.rawValue,
+                                  recording: v.meetingID.flatMap(SyncIDs.wire), modified: SyncIDs.ms(v.modifiedAt)))
+    }
+
+    /// The Mac's plan item, checked with the same rules as an edit here (§12). nil: skipped.
+    nonisolated static func planValue(_ x: PlanSyncItem) -> TodayPlan.Item? {
+        let key = x.eventKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let syncID = SyncIDs.wire(x.syncID), TodayPlan.keepFromDay(x.day) != nil, !key.isEmpty, key.count <= 1100, x.end > x.start,
+              let on = TodayPlan.RecordOn(rawValue: x.recordOn), let screens = TodayPlan.Screens(rawValue: x.screens),
+              let why = TodayPlan.Why(rawValue: x.why), let state = TodayPlan.ItemState(rawValue: x.state) else { return nil }
+        let url = x.meetingURL?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return TodayPlan.Item(id: "", syncID: syncID, day: x.day, eventKey: key, eventID: nil, title: TodayPlan.cleanTitle(x.title),
+                              startAt: SyncIDs.date(x.start), endAt: SyncIDs.date(x.end),
+                              meetingURL: url.flatMap { $0.isEmpty || $0.utf8.count > 2048 ? nil : $0 },
+                              record: x.record, recordOn: on, screens: screens, why: why, userSet: x.userSet,
+                              recordingKind: x.kind.flatMap(RecordingKind.init(rawValue:))?.rawValue, notebook: Notebook.normalize(x.notebook),
+                              state: state, reason: x.reason.flatMap(TodayPlan.MissReason.init(rawValue:)),
+                              meetingID: x.recording.flatMap(SyncIDs.uuid)?.uuidString, modifiedAt: SyncIDs.date(x.modified))
+    }
+
+    nonisolated static func ruleItem(_ r: TodayPlan.Rule) -> SyncItem? {
+        guard let id = SyncIDs.wire(r.syncID) else { return nil }
+        return .rule(RuleSyncItem(syncID: id, kind: r.kind.rawValue, value: r.value, label: r.label, action: r.action.rawValue,
+                                  recordOn: r.recordOn.rawValue, screens: r.screens.rawValue, modified: SyncIDs.ms(r.modifiedAt)))
+    }
+
+    nonisolated static func ruleValue(_ x: RuleSyncItem) -> TodayPlan.Rule? {
+        guard let syncID = SyncIDs.wire(x.syncID), let kind = TodayPlan.RuleKind(rawValue: x.kind),
+              let action = TodayPlan.RuleAction(rawValue: x.action), let on = TodayPlan.RecordOn(rawValue: x.recordOn),
+              let screens = TodayPlan.Screens(rawValue: x.screens) else { return nil }
+        let raw = x.value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let value: String
+        switch kind {
+        case .series:
+            guard !raw.isEmpty, raw.count <= 512 else { return nil }
+            value = raw
+        case .person:
+            guard raw.contains("@"), raw.count <= 254 else { return nil }
+            value = raw.lowercased()
+        case .callLink:
+            guard raw.isEmpty else { return nil }
+            value = ""
+        }
+        let at = SyncIDs.date(x.modified)
+        return TodayPlan.Rule(id: "", syncID: syncID, kind: kind, value: value, label: TodayPlan.cleanTitle(x.label), action: action,
+                              recordOn: on, screens: screens, createdAt: at, modifiedAt: at)
+    }
+
     func recordingItem(_ m: Meeting, modified: Int64) -> SyncItem {
         let cal = SyncCalendar(event: m.calendarEventID, start: m.scheduledStart.map(SyncIDs.ms), end: m.scheduledEnd.map(SyncIDs.ms),
                                location: m.location, url: m.meetingURL, notes: m.inviteNotes)
@@ -59,7 +118,21 @@ struct SyncEngine {
         return .recording(RecordingItem(
             id: SyncIDs.wire(m.id), title: m.title, started: SyncIDs.ms(m.startedAt), ended: m.endedAt.map(SyncIDs.ms),
             kind: m.kind.rawValue, notebook: m.courseName.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 },
-            planned: m.plannedMinutes.map(Int64.init), cal: cal.isEmpty ? nil : cal, people: people, modified: modified))
+            planned: m.plannedMinutes.map(Int64.init), cal: cal.isEmpty ? nil : cal, people: people, modified: modified,
+            startedBy: m.startedBy.flatMap { Self.startedByValues.contains($0) ? $0 : nil },
+            opened: m.openedAt.map(SyncIDs.ms)))
+    }
+
+    /// `startedBy` values that travel (anything else isn't sent or kept)
+    static let startedByValues: Set<String> = ["today", "up_next", "always_on"]
+    /// First opened anywhere ("90 days if unused", docs/AUTO_RECORDING.md
+    /// §5.5): the earliest of ours and the peer's, never cleared. true if it changed.
+    @discardableResult
+    static func mergeOpened(_ incoming: Int64?, into m: Meeting) -> Bool {
+        guard let incoming else { return false }
+        if let mine = m.openedAt, SyncIDs.ms(mine) <= incoming { return false }
+        m.openedAt = SyncIDs.date(incoming)
+        return true
     }
 
     func lineItem(_ s: Segment, in m: Meeting) -> SyncItem? {
@@ -171,6 +244,17 @@ struct SyncEngine {
         for (id, _) in state.known["recording"] ?? [:] where !present.contains(id) {
             out.append(.gone(GoneItem(entity: "recording", id: id, rec: nil)))
         }
+        // Today's plan items (pruned or lost a merge) and rules deleted here
+        if state.todaySync == true {
+            let plans = Set(planRows().compactMap { SyncIDs.wire($0.syncID) })
+            for (id, _) in state.known["plan"] ?? [:] where !plans.contains(id) {
+                out.append(.gone(GoneItem(entity: "plan", id: id, rec: nil)))
+            }
+            let rules = Set(ruleRows().compactMap { SyncIDs.wire($0.syncID) })
+            for (id, _) in state.known["rule"] ?? [:] where !rules.contains(id) {
+                out.append(.gone(GoneItem(entity: "rule", id: id, rec: nil)))
+            }
+        }
         return out.sorted { $0.order < $1.order }
     }
 
@@ -218,6 +302,18 @@ struct SyncEngine {
                 out.append(item)
             }
         }
+        // Today's plan and rules, only to a Mac that syncs them
+        if state.todaySync == true {
+            let keep = TodayPlan.keepFromDay(TodayPlan.localDay(now())) ?? ""
+            for p in planRows() where p.day >= keep {
+                guard let item = Self.planItem(p.value) else { continue }
+                if state.hash("plan", item.retryID) != Self.hash(item) { out.append(item) }
+            }
+            for r in ruleRows() {
+                guard let item = r.rule.flatMap(Self.ruleItem) else { continue }
+                if state.hash("rule", item.retryID) != Self.hash(item) { out.append(item) }
+            }
+        }
         return out.sorted { $0.order < $1.order }
     }
 
@@ -251,6 +347,8 @@ struct SyncEngine {
         case .ref(let r): state.setHash("ref", r.id, Self.hash(item)); state.setHash("refRec", r.id, r.rec)
         case .topic(let t): state.setHash("topic", t.id, Self.hash(item)); state.setHash("topicRec", t.id, t.rec)
         case .screen(let x): state.setHash("screen", x.id, x.sha); state.setHash("screenRec", x.id, x.rec)
+        case .plan(let x): state.setHash("plan", x.syncID, Self.hash(item))
+        case .rule(let x): state.setHash("rule", x.syncID, Self.hash(item))
         case .gone(let g):
             switch g.entity {
             case "line":
@@ -381,6 +479,12 @@ struct SyncEngine {
                 m.aiNotes = nil; m.aiNotesAt = nil; m.aiNotesStale = false
                 NotebookItems.pruneDone(m, context: context)
                 return true
+            case "plan":
+                guard let row = planRows().first(where: { SyncIDs.wire($0.syncID) == g.id }) else { return false }
+                context.delete(row); return true
+            case "rule":
+                guard let row = ruleRows().first(where: { SyncIDs.wire($0.syncID) == g.id }) else { return false }
+                context.delete(row); return true
             default: return false
             }
 
@@ -388,9 +492,10 @@ struct SyncEngine {
             guard !isGone("recording", r.id, ledger), let id = SyncIDs.uuid(r.id) else { return false }
             let existing = meeting(r.id)
             if let m = existing {
-                // Changed here since the last sync too: the iPhone's version wins (docs/SYNC.md)
+                // Changed here since the last sync too: the iPhone's version wins (docs/SYNC.md),
+                // but opened on the Mac still counts (it goes back with the iPhone's version)
                 let mine = recordingItem(m, modified: 0)
-                if let known = state.hash("recording", r.id), known != Self.hash(mine) { return false }
+                if let known = state.hash("recording", r.id), known != Self.hash(mine) { return Self.mergeOpened(r.opened, into: m) }
             }
             let m = existing ?? {
                 let m = Meeting(title: r.title, startedAt: SyncIDs.date(r.started))
@@ -410,6 +515,9 @@ struct SyncEngine {
             m.location = r.cal?.location
             m.meetingURL = r.cal?.url
             m.inviteNotes = r.cal?.notes
+            // Who started it; an older Mac (no field) never clears it
+            if let by = r.startedBy, Self.startedByValues.contains(by) { m.startedBy = by }
+            Self.mergeOpened(r.opened, into: m)
             applyPeople(r.people, to: m)
             state.setHash("recording", r.id, Self.hash(recordingItem(m, modified: 0)))
             return true
@@ -499,7 +607,96 @@ struct SyncEngine {
 
         case .screen:
             return false   // its file comes first (`want`, then `addScreen`)
+
+        case .plan(let x):
+            return applyPlan(x, state: &state, ledger: &ledger)
+
+        case .rule(let x):
+            return applyRule(x, state: &state, ledger: &ledger)
         }
+    }
+
+    /// Last writer wins by `mod` (the iPhone's copy wins a tie), `state`
+    /// only forward, and one item per meeting: of two for the same day and
+    /// event key, the one set by hand (else the later) stays and the other
+    /// becomes a gone on both devices (§9).
+    private func applyPlan(_ x: PlanSyncItem, state: inout SyncMacState, ledger: inout SyncLedgerData) -> Bool {
+        guard !isGone("plan", x.syncID, ledger), var incoming = Self.planValue(x) else { return false }
+        if let keep = TodayPlan.keepFromDay(TodayPlan.localDay(now())), incoming.day < keep { return false }
+        // Linked to a recording only once that recording is here
+        if let rec = x.recording, meeting(rec) == nil { incoming.meetingID = nil }
+        // The Mac has the item as it sent it: if ours ends up different, it goes back
+        if let sent = Self.planItem(incoming) { state.setHash("plan", incoming.syncID, Self.hash(sent)) }
+        let rows = planRows()
+        let local = rows.first { SyncIDs.wire($0.syncID) == incoming.syncID }
+        var candidate: TodayPlan.Item
+        if let local {
+            candidate = TodayPlan.mergeSynced(local.value, incoming, incomingWinsTie: false)
+            if candidate == local.value { return false }
+        } else {
+            candidate = incoming
+            candidate.id = UUID().uuidString
+        }
+        if let twin = rows.first(where: { $0.day == candidate.day && $0.eventKey == candidate.eventKey && SyncIDs.wire($0.syncID) != candidate.syncID }) {
+            if TodayPlan.keepsFirst(twin.value, candidate) {
+                // The Mac's copy goes: the gone travels with the next removals
+                if let local { context.delete(local) }
+                ledger.gone["plan", default: []].insert(candidate.syncID)
+                return true
+            }
+            candidate.eventID = candidate.eventID ?? twin.eventID
+            ledger.gone["plan", default: []].insert(SyncIDs.wire(twin.syncID) ?? twin.syncID)
+            context.delete(twin)
+        }
+        if let local {
+            local.update(from: candidate)
+        } else {
+            context.insert(PlanItem(candidate))
+        }
+        return true
+    }
+
+    /// Last writer wins by `mod` (the iPhone's on a tie); of two rules for
+    /// the same thing, the later stays and the other becomes a gone.
+    private func applyRule(_ x: RuleSyncItem, state: inout SyncMacState, ledger: inout SyncLedgerData) -> Bool {
+        guard !isGone("rule", x.syncID, ledger), let incoming = Self.ruleValue(x) else { return false }
+        if let sent = Self.ruleItem(incoming) { state.setHash("rule", incoming.syncID, Self.hash(sent)) }
+        let rows = ruleRows()
+        let local = rows.first { SyncIDs.wire($0.syncID) == incoming.syncID }
+        var candidate = incoming
+        if let local, let mine = local.rule {
+            guard incoming.modifiedAt > mine.modifiedAt else { return false }
+            candidate.id = mine.id
+            candidate.syncID = mine.syncID
+            candidate.createdAt = mine.createdAt
+            if candidate == mine { return false }
+        } else {
+            candidate.id = UUID().uuidString
+        }
+        let wireID = incoming.syncID
+        if let twin = rows.first(where: { $0.kind == candidate.kind.rawValue && $0.value == candidate.value && SyncIDs.wire($0.syncID) != wireID }) {
+            let twinID = SyncIDs.wire(twin.syncID) ?? twin.syncID
+            if twin.modifiedAt > candidate.modifiedAt || (twin.modifiedAt == candidate.modifiedAt && twinID <= wireID) {
+                if let local { context.delete(local) }
+                ledger.gone["rule", default: []].insert(wireID)
+                return true
+            }
+            ledger.gone["rule", default: []].insert(twinID)
+            context.delete(twin)
+        }
+        if let local {
+            local.kind = candidate.kind.rawValue
+            local.value = candidate.value
+            local.label = candidate.label
+            local.action = candidate.action.rawValue
+            local.recordOn = candidate.recordOn.rawValue
+            local.screens = candidate.screens.rawValue
+            local.modifiedAt = candidate.modifiedAt
+        } else {
+            guard rows.count < TodayPlan.maxRules else { return false }
+            context.insert(TodayRule(candidate))
+        }
+        return true
     }
 
     /// Ask for this photo or screen's file? Not if it is here or gone for good.

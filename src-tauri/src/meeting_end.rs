@@ -78,49 +78,12 @@ fn reset_speech() {
 
 // ─── Call apps (by bundle id) ────────────────────────────────────────────────
 
-/// Bundle-id prefixes (lowercase) of apps whose mic use means "in a call".
-/// Browsers count because Meet/Zoom/Teams run in them; their mic is held by
-/// a helper process whose bundle id extends the browser's.
-const CALL_APPS: &[(&str, &str)] = &[
-    ("us.zoom.", "Zoom"),
-    ("com.microsoft.teams", "Microsoft Teams"),
-    ("cisco-systems.spark", "Webex"),
-    ("com.webex.", "Webex"),
-    ("com.cisco.webex", "Webex"),
-    ("com.tinyspeck.slackmacgap", "Slack"),
-    ("com.apple.facetime", "FaceTime"),
-    ("com.apple.avconferenced", "FaceTime"),
-    ("com.hnc.discord", "Discord"),
-    ("com.google.chrome", "Google Chrome"),
-    ("com.apple.safari", "Safari"),
-    ("com.apple.webkit.gpu", "Safari"),
-    ("company.thebrowser.browser", "Arc"),
-    ("com.microsoft.edgemac", "Microsoft Edge"),
-    ("org.mozilla.firefox", "Firefox"),
-    ("com.brave.browser", "Brave"),
-    ("com.vivaldi.vivaldi", "Vivaldi"),
-    ("com.operasoftware.opera", "Opera"),
-    ("co.teamport.around", "Around"),
-    ("com.whereby", "Whereby"),
-    ("com.skype.", "Skype"),
-    ("com.logmein.goto", "GoTo Meeting"),
-    ("com.ringcentral", "RingCentral"),
-    ("com.amazon.chime", "Amazon Chime"),
-    ("net.whatsapp", "WhatsApp"),
-    ("desktop.whatsapp", "WhatsApp"),
-    ("ru.keepcoder.telegram", "Telegram"),
-];
-
-/// Our own bundle id prefix: never counts as a call app.
-const OWN_BUNDLE_PREFIX: &str = "com.nofriction.";
-
-/// Display name of the call app a bundle id belongs to, if any.
+/// Display name of the call app a bundle id belongs to, if any. Browsers
+/// count because Meet/Zoom/Teams run in them; their mic is held by a helper
+/// process whose bundle id extends the browser's. The apps are the one
+/// table in `meeting_apps.rs`.
 pub fn call_app_name(bundle_id: &str) -> Option<&'static str> {
-    let b = bundle_id.to_lowercase();
-    if b.is_empty() || b.starts_with(OWN_BUNDLE_PREFIX) || b.starts_with("ai.nofriction.") {
-        return None;
-    }
-    CALL_APPS.iter().find(|(prefix, _)| b.starts_with(prefix)).map(|(_, name)| *name)
+    crate::meeting_apps::call_app_name(bundle_id)
 }
 
 /// Call apps (display names) using audio input right now, excluding our own
@@ -136,35 +99,10 @@ pub fn active_call_apps(procs: &[AudioProcess], own_pid: i32) -> BTreeSet<String
 
 // ─── Meeting windows (by owner + title) ──────────────────────────────────────
 
-/// Label for a window that is an active call/meeting, if it is one.
+/// Label for a window that is an active call/meeting, if it is one
+/// (`meeting_apps::MEETING_APPS`' window rules).
 pub fn meeting_window_label(owner: &str, title: &str) -> Option<String> {
-    let o = owner.to_lowercase();
-    let t = title.trim().to_lowercase();
-    if t.is_empty() {
-        return None;
-    }
-    let label = if o.contains("zoom")
-        && (t.contains("zoom meeting") || t == "meeting" || t.contains("zoom webinar"))
-    {
-        "Zoom meeting"
-    } else if o.contains("teams") && (t.contains("meeting") || t.contains("call")) {
-        "Teams call"
-    } else if o.contains("webex") && t.contains("meeting") {
-        "Webex meeting"
-    } else if o.contains("slack") && t.contains("huddle") {
-        "Slack huddle"
-    } else if t.starts_with("meet - ") || t.contains("google meet") || t.contains("meet.google.com") {
-        "Google Meet"
-    } else if t.contains("zoom meeting") {
-        "Zoom meeting"
-    } else if t.contains("microsoft teams") && (t.contains("meeting") || t.contains("call")) {
-        "Teams call"
-    } else if t.contains("whereby") {
-        "Whereby"
-    } else {
-        return None;
-    };
-    Some(label.to_string())
+    crate::meeting_apps::window_label(owner, title)
 }
 
 // ─── Signal source (injectable for tests) ────────────────────────────────────
@@ -217,6 +155,16 @@ pub enum SignalKind {
     WindowClosed,
     CalendarEnded,
     Silence,
+    /// A Today recording is 30 min past its event's end (only Keep
+    /// recording stops it)
+    PastEventEnd,
+}
+
+/// Why the backend asks for a recording to end (`request_end`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EndReason {
+    /// Today's hard stop: the event ended 30 minutes ago
+    PastEventEnd,
 }
 
 #[derive(Debug, Clone)]
@@ -303,6 +251,8 @@ pub struct Detector {
     pending: Option<Pending>,
     snooze_until: Option<DateTime<Utc>>,
     done: bool,
+    /// Keep recording answered the hard stop: it isn't asked again
+    hard_stop_kept: bool,
 }
 
 impl Detector {
@@ -324,6 +274,7 @@ impl Detector {
             pending: None,
             snooze_until: None,
             done: false,
+            hard_stop_kept: false,
         }
     }
 
@@ -351,6 +302,9 @@ impl Detector {
     /// was running.
     pub fn snooze(&mut self, now: DateTime<Utc>) -> bool {
         let was_pending = self.pending.is_some();
+        if self.pending.as_ref().is_some_and(|p| p.kind == SignalKind::PastEventEnd) {
+            self.hard_stop_kept = true;
+        }
         self.reset(now);
         self.snooze_until = Some(now + self.cfg.snooze);
         was_pending
@@ -381,6 +335,20 @@ impl Detector {
         };
         self.pending = Some(p.clone());
         Action::Detected(p)
+    }
+
+    /// The backend asks for the end (Today's hard stop): start the countdown
+    /// now, unless one is running, the owner kept recording past this one,
+    /// or the recording already ended.
+    pub fn request(&mut self, now: DateTime<Utc>, reason: EndReason) -> Option<Pending> {
+        let EndReason::PastEventEnd = reason;
+        if self.done || self.hard_stop_kept || self.pending.as_ref().is_some_and(|p| p.kind == SignalKind::PastEventEnd) {
+            return None;
+        }
+        match self.fire(now, SignalKind::PastEventEnd, "the meeting ended 30 minutes ago".to_string(), now) {
+            Action::Detected(p) => Some(p),
+            _ => None,
+        }
     }
 
     pub fn tick(&mut self, o: &Observation) -> Action {
@@ -427,6 +395,15 @@ impl Detector {
 
         // A countdown is running: cancel on contrary evidence, else stop
         if let Some(p) = self.pending.clone() {
+            // The hard stop is shown whatever is happening
+            if p.kind == SignalKind::PastEventEnd {
+                if now >= p.deadline {
+                    self.pending = None;
+                    self.done = true;
+                    return Action::AutoStop(p);
+                }
+                return Action::None;
+            }
             if speech.map(|t| t > p.detected_at).unwrap_or(false) {
                 self.pending = None;
                 // The signal was wrong (people are still talking, e.g. an
@@ -561,8 +538,9 @@ async fn read_settings(app: &AppHandle) -> (bool, i64) {
     (enabled, minutes)
 }
 
-/// Start watching the recording `meeting_id` for its end.
-pub fn start_monitor(app: AppHandle, meeting_id: String, calendar: Option<(DateTime<Utc>, String)>) {
+/// Start watching the recording `meeting_id` for its end. `force`: a Today
+/// recording, watched whatever "Stop when it's over" says.
+pub fn start_monitor(app: AppHandle, meeting_id: String, calendar: Option<(DateTime<Utc>, String)>, force: bool) {
     reset_speech();
     *TRIM_AFTER.lock() = None;
     let my_gen = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
@@ -579,6 +557,7 @@ pub fn start_monitor(app: AppHandle, meeting_id: String, calendar: Option<(DateT
         log::info!("🛑 Meeting-end monitor started for {}", meeting_id);
         let mut tick: u64 = 0;
         let (mut enabled, mut minutes) = read_settings(&app).await;
+        enabled |= force;
         monitor.detector.lock().set_silence_minutes(minutes);
         let mut was_enabled = enabled;
         let mut logged_unavailable = (false, false);
@@ -601,6 +580,7 @@ pub fn start_monitor(app: AppHandle, meeting_id: String, calendar: Option<(DateT
             tick += 1;
             if tick % 5 == 0 {
                 (enabled, minutes) = read_settings(&app).await;
+                enabled |= force;
                 monitor.detector.lock().set_silence_minutes(minutes);
             }
 
@@ -702,6 +682,19 @@ pub fn start_monitor(app: AppHandle, meeting_id: String, calendar: Option<(DateT
         }
         log::info!("🛑 Meeting-end monitor stopped for {}", meeting_id);
     });
+}
+
+/// The backend asks the recording `meeting_id` to end (Today's hard stop at
+/// the event's end + 30 min): the usual 30 s countdown, Keep recording
+/// cancels it for this recording. Returns whether a countdown started.
+pub fn request_end(app: &AppHandle, meeting_id: &str, reason: EndReason) -> bool {
+    let Some(m) = CURRENT.lock().clone().filter(|m| m.meeting_id == meeting_id) else { return false };
+    let now = Utc::now();
+    let Some(p) = m.detector.lock().request(now, reason) else { return false };
+    log::info!("🛑 Hard stop for {}: stopping in {}s unless kept", meeting_id, (p.deadline - now).num_seconds());
+    let _ = app.emit("meeting-end-detected", DetectedPayload::new(meeting_id, &p, now));
+    request_attention(app, &p.reason, (p.deadline - now).num_seconds());
+    true
 }
 
 /// When the window isn't focused (hidden, minimized or another app in
@@ -1154,5 +1147,25 @@ mod tests {
         note_filtered_segment();
         reset_speech();
         assert_eq!(last_real_speech(), None);
+    }
+
+    #[test]
+    fn hard_stop_counts_down_whatever_is_said_and_keep_ends_it() {
+        let mut d = Detector::new(DetectorConfig::default(), t0(), None);
+        let p = d.request(at(100), EndReason::PastEventEnd).expect("countdown starts");
+        assert_eq!(p.kind, SignalKind::PastEventEnd);
+        assert_eq!(d.request(at(105), EndReason::PastEventEnd), None, "one countdown at a time");
+        // People still talking don't cancel it
+        assert_eq!(d.tick(&obs(110, apps(&["Zoom"]), Some(109))), Action::None);
+        assert!(matches!(d.tick(&obs(131, apps(&["Zoom"]), Some(130))), Action::AutoStop(Pending { kind: SignalKind::PastEventEnd, .. })));
+        assert_eq!(d.request(at(140), EndReason::PastEventEnd), None, "the recording is over");
+
+        // Keep recording ends the hard stop for this recording
+        let mut d = Detector::new(DetectorConfig::default(), t0(), None);
+        d.request(at(100), EndReason::PastEventEnd).unwrap();
+        assert!(d.snooze(at(110)));
+        assert_eq!(d.pending(), None);
+        assert_eq!(d.request(at(200), EndReason::PastEventEnd), None);
+        assert_eq!(d.request(at(5000), EndReason::PastEventEnd), None);
     }
 }

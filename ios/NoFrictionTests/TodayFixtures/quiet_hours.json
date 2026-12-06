@@ -1,0 +1,62 @@
+[
+  {
+    "value": "off",
+    "now_local": "2026-12-03T23:00:00-08:00",
+    "expected": false
+  },
+  {
+    "value": "21:00-07:00",
+    "now_local": "2026-12-03T23:00:00-08:00",
+    "expected": true
+  },
+  {
+    "value": "21:00-07:00",
+    "now_local": "2026-12-04T06:59:00-08:00",
+    "expected": true
+  },
+  {
+    "value": "21:00-07:00",
+    "now_local": "2026-12-04T07:00:00-08:00",
+    "expected": false
+  },
+  {
+    "value": "21:00-07:00",
+    "now_local": "2026-12-03T21:00:00-08:00",
+    "expected": true
+  },
+  {
+    "value": "21:00-07:00",
+    "now_local": "2026-12-03T20:59:00-08:00",
+    "expected": false
+  },
+  {
+    "value": "12:00-13:00",
+    "now_local": "2026-12-03T12:30:00-08:00",
+    "expected": true
+  },
+  {
+    "value": "12:00-13:00",
+    "now_local": "2026-12-03T13:00:00-08:00",
+    "expected": false
+  },
+  {
+    "value": "07:00-07:00",
+    "now_local": "2026-12-03T07:00:00-08:00",
+    "expected": "invalid"
+  },
+  {
+    "value": "24:00-07:00",
+    "now_local": "2026-12-03T07:00:00-08:00",
+    "expected": "invalid"
+  },
+  {
+    "value": "7:00-9:00",
+    "now_local": "2026-12-03T07:00:00-08:00",
+    "expected": "invalid"
+  },
+  {
+    "value": "",
+    "now_local": "2026-12-03T07:00:00-08:00",
+    "expected": "invalid"
+  }
+]

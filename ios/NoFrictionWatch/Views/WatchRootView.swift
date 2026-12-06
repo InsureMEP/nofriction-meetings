@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Two vertical pages (Digital Crown or swipe): Record, then Recordings.
+/// Three vertical pages (Digital Crown or swipe): Record, Recordings, Today.
 /// A Discreet recording takes the whole screen instead (no paging, so the
 /// crown opens its controls).
 struct WatchRootView: View {
@@ -11,6 +11,8 @@ struct WatchRootView: View {
         Group {
             if model.recorder.machine.isActive && model.recorder.discreet {
                 DiscreetRecordingView()
+            } else if !model.recorder.machine.isActive && model.alwaysOn.isListening && model.alwaysOn.discreet {
+                DiscreetAlwaysOnView()
             } else {
                 TabView(selection: $model.page) {
                     NavigationStack {
@@ -21,6 +23,10 @@ struct WatchRootView: View {
                         RecordingsListView()
                     }
                     .tag(WatchAppModel.Page.recordings)
+                    NavigationStack {
+                        TodayPageView()
+                    }
+                    .tag(WatchAppModel.Page.today)
                 }
                 .tabViewStyle(.verticalPage)
             }
@@ -30,6 +36,12 @@ struct WatchRootView: View {
         }
         .sheet(isPresented: $model.showStartFlow) {
             StartFlowView()
+        }
+        .sheet(isPresented: $model.showAlwaysOnNotice) {
+            AlwaysOnNoticeView()
+        }
+        .sheet(isPresented: $model.showAlwaysOnConfirm) {
+            AlwaysOnConfirmView()
         }
         #if DEBUG
         .onAppear { DemoMode.noteAppeared() }   // demo states only (film footage timing)
@@ -48,14 +60,16 @@ struct RecordView: View {
             Group {
                 if recorder.machine.isActive {
                     ActiveRecordingView(now: ctx.date)
+                } else if model.alwaysOn.isListening {
+                    AlwaysOnListeningView(now: ctx.date)
                 } else {
                     idleView
                 }
             }
         }
-        .navigationTitle(recorder.machine.isActive ? "" : "noFriction")
+        .navigationTitle(recorder.machine.isActive || model.alwaysOn.isListening ? "" : "noFriction")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(recorder.machine.isActive ? .hidden : .automatic, for: .navigationBar)
+        .toolbar(recorder.machine.isActive || model.alwaysOn.isListening ? .hidden : .automatic, for: .navigationBar)
     }
 
     // Idle: one big button
@@ -89,7 +103,7 @@ struct RecordView: View {
     }
 
     private var idleCaption: String {
-        if let notice = model.recorder.notice ?? model.launchNotice { return notice }
+        if let notice = model.recorder.notice ?? model.alwaysOn.notice ?? model.launchNotice { return notice }
         let waiting = model.store.waitingCount
         if waiting > 0 { return waiting == 1 ? "1 recording waiting for your iPhone" : "\(waiting) recordings waiting for your iPhone" }
         return "Transcribed on your iPhone"
@@ -370,11 +384,24 @@ struct StartFlowView: View {
                 } footer: {
                     Text(RecordingKind.help)
                 }
+                // Always on (docs/AUTO_RECORDING.md §8.1): only with an iPhone app that imports its parts
+                if model.offersAlwaysOn {
+                    Section {
+                        Button {
+                            model.alwaysOnTapped()
+                        } label: {
+                            Label("Always on", systemImage: "ear")
+                        }
+                        .accessibilityIdentifier("watch-always-on")
+                    } footer: {
+                        Text("Listens until you turn it off, also with your wrist down. Your iPhone writes down each conversation, a few minutes behind.")
+                    }
+                }
                 Section {
                     Toggle("Discreet", isOn: $discreet)
                         .accessibilityIdentifier("watch-discreet")
                 } footer: {
-                    Text("A dim, low-distraction screen while recording, for lectures. The microphone indicator still shows; tell people you're recording.")
+                    Text("A dim, low-distraction screen while recording or with Always on, for lectures. The microphone indicator still shows; tell people you're recording.")
                 }
             }
             .navigationTitle("Record")
@@ -718,6 +745,325 @@ struct RecordingRow: View {
             return (total > 1 && done > 0 ? "Sending to iPhone (\(done)/\(total))" : "Sending to iPhone", "arrow.up.circle", WatchTheme.accent)
         case .delivered: return ("Delivered", "checkmark.circle.fill", WatchTheme.delivered)
         case .failed: return ("Saved on watch · will retry", "exclamationmark.arrow.circlepath", .orange)
+        }
+    }
+}
+
+// MARK: - Always on
+
+/// "Always on · listening" with the time it has listened, Mark, and Turn
+/// off in two steps (like Discreet's Stop).
+struct AlwaysOnListeningView: View {
+    @Environment(WatchAppModel.self) private var model
+    let now: Date
+    @State private var confirmOff = false
+
+    var body: some View {
+        let alwaysOn = model.alwaysOn
+        VStack(spacing: 4) {
+            HStack(spacing: 5) {
+                Circle().fill(WatchTheme.recording).frame(width: 8, height: 8)
+                Text("Always on · listening")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(WatchTheme.recording)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("watch-always-on-listening")
+            Text(ClockText.format(alwaysOn.machine.elapsed(at: now)))
+                .font(.system(size: 38, weight: .semibold, design: .rounded).monospacedDigit())
+                .minimumScaleFactor(0.6)
+                .lineLimit(1)
+                .accessibilityLabel("Listening for \(ClockText.format(alwaysOn.machine.elapsed(at: now)))")
+            Text(caption)
+                .font(.caption2)
+                .foregroundStyle(model.todayBanner != nil || recentlyMarked ? WatchTheme.accent : .secondary)
+                .lineLimit(2)
+                .multilineTextAlignment(.center)
+                .minimumScaleFactor(0.8)
+            Spacer(minLength: 0)
+            Button {
+                alwaysOn.mark(.important)
+            } label: {
+                Label("Mark", systemImage: "star.fill").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(WatchTheme.accent)
+            .foregroundStyle(.black)
+            .accessibilityLabel("Mark this moment")
+            .accessibilityIdentifier("watch-always-on-mark")
+            Button("Turn off") { confirmOff = true }
+                .accessibilityIdentifier("watch-always-on-off")
+        }
+        .confirmationDialog("Turn off Always on?", isPresented: $confirmOff) {
+            Button("Turn off", role: .destructive) { model.turnOffAlwaysOn() }
+                .accessibilityIdentifier("watch-always-on-off-confirm")
+        } message: {
+            Text("What it heard so far goes to your iPhone.")
+        }
+    }
+
+    private var recentlyMarked: Bool {
+        guard let mark = model.alwaysOn.lastMark else { return false }
+        return now.timeIntervalSince(mark.at) < 3
+    }
+
+    private var caption: String {
+        if let banner = model.todayBanner { return banner }
+        if recentlyMarked { return "★ Marked" }
+        return "Your iPhone writes it down"
+    }
+}
+
+/// Always on with Discreet (§8.1): the Discreet recording screen. Almost
+/// black with the faded logo; a tap anywhere marks ★ and shows how long it
+/// has listened; touch and hold, or turn the Digital Crown, for Turn off
+/// (two deliberate steps, like Discreet's Stop).
+struct DiscreetAlwaysOnView: View {
+    @Environment(WatchAppModel.self) private var model
+    @Environment(\.isLuminanceReduced) private var luminanceReduced
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var glanceUntil: Date?
+    @State private var flashUntil: Date?
+    @State private var showControls = false
+    @State private var crown = 0.0
+    @State private var crownTurned = 0.0
+    @State private var started = Date()
+
+    var body: some View {
+        let alwaysOn = model.alwaysOn
+        TimelineView(.animation(minimumInterval: 0.1, paused: luminanceReduced)) { ctx in
+            let now = ctx.date
+            let p = RecordingPresentation.make(discreet: true, luminanceReduced: luminanceReduced, reduceMotion: reduceMotion,
+                                               glancing: glanceUntil.map { now < $0 } ?? false,
+                                               markFlash: flashUntil.map { now < $0 } ?? false)
+            ZStack {
+                Color.black
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    .onTapGesture { tapped(p) }
+                    .onLongPressGesture(minimumDuration: 0.6) { showControls = true }
+                if let logo = p.logo {
+                    Image("DiscreetLogo")
+                        .renderingMode(.template)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 70, height: 70)
+                        .foregroundStyle(.white)
+                        .opacity(logo.opacity(at: now.timeIntervalSince(started)))
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+                VStack {
+                    Spacer()
+                    if p.showsGlanceTime {
+                        Text(ClockText.format(alwaysOn.machine.elapsed(at: now)))
+                            .font(.footnote.monospacedDigit())
+                            .foregroundStyle(.gray)
+                            .opacity(p.glanceOpacity)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .padding(.bottom, 4)
+            }
+        }
+        .toolbar(.hidden, for: .navigationBar)
+        .focusable()
+        .digitalCrownRotation($crown, from: -1_000_000, through: 1_000_000, by: 1, sensitivity: .low,
+                              isContinuous: true, isHapticFeedbackEnabled: false)
+        .onChange(of: crown) { old, new in
+            crownTurned += abs(new - old)
+            if crownTurned > 6 {
+                crownTurned = 0
+                showControls = true
+            }
+        }
+        .onChange(of: luminanceReduced) { _, reduced in
+            if !reduced { glance() }
+        }
+        .onAppear {
+            started = .now
+            glance()
+        }
+        .sheet(isPresented: $showControls) {
+            DiscreetAlwaysOnControlsView()
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Always on, Discreet")
+        .accessibilityHint("Double-tap to mark this moment. Touch and hold for more.")
+        .accessibilityAction { _ = alwaysOn.mark(.important) }
+        .accessibilityAction(named: "Controls") { showControls = true }
+        .accessibilityIdentifier("watch-always-on-discreet-screen")
+    }
+
+    private func tapped(_ p: RecordingPresentation) {
+        glance()
+        guard p.tapAnywhereMarks, model.alwaysOn.mark(.important) != nil else { return }
+        flashUntil = Date().addingTimeInterval(RecordingPresentation.markFlashSeconds)
+    }
+
+    private func glance() {
+        glanceUntil = Date().addingTimeInterval(RecordingPresentation.glanceSeconds)
+    }
+}
+
+/// Discreet Always on's controls, kept dim: Turn off.
+struct DiscreetAlwaysOnControlsView: View {
+    @Environment(WatchAppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        List {
+            Section {
+                Text("Always on · listening").font(.footnote)
+            }
+            Section {
+                Button("Turn off Always on", role: .destructive) {
+                    model.turnOffAlwaysOn()
+                    dismiss()
+                }
+                .accessibilityIdentifier("watch-always-on-discreet-off")
+            } footer: {
+                Text("What it heard so far goes to your iPhone.")
+            }
+        }
+        .foregroundStyle(.gray)
+        .tint(.gray)
+        .listRowBackground(Color.white.opacity(0.05))
+        .presentationBackground(Color.black)
+    }
+}
+
+/// The Always on notice, once on this watch (§5.6): Continue / Not now.
+struct AlwaysOnNoticeView: View {
+    @Environment(WatchAppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+
+    static let text = "Always on keeps the microphone on and writes down everything it hears, including people who aren't in a meeting with you. Turn it off where recording isn't allowed, and tell people nearby."
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                Image(systemName: "ear.fill")
+                    .font(.title2)
+                    .foregroundStyle(WatchTheme.accent)
+                    .accessibilityHidden(true)
+                Text("Always on")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                Text(Self.text).font(.footnote)
+                Button("Continue") { model.alwaysOnNoticeConfirmed() }
+                    .buttonStyle(.borderedProminent)
+                    .foregroundStyle(.black)
+                    .accessibilityIdentifier("watch-always-on-notice-continue")
+                Button("Not now") { dismiss() }
+            }
+        }
+        .presentationBackground(Color.black)
+    }
+}
+
+/// Opened from the complication or a notification with Always on off: one
+/// tap starts it (in the foreground, as watchOS requires).
+struct AlwaysOnConfirmView: View {
+    @Environment(WatchAppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 10) {
+            if let notice = model.alwaysOn.notice {
+                Text(notice).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            }
+            Button {
+                model.alwaysOnTapped()
+            } label: {
+                Label("Turn on Always on", systemImage: "ear").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(WatchTheme.recordingStrong)
+            .accessibilityIdentifier("watch-always-on-confirm")
+            Button("Not now") { dismiss() }
+        }
+        .presentationBackground(Color.black)
+    }
+}
+
+// MARK: - Today
+
+/// Today's meetings from the iPhone (§8.5): time, title and **On Apple
+/// Watch**. Notification permission is asked here, in context, the first
+/// time a meeting is on the watch (a card with Continue).
+struct TodayPageView: View {
+    @Environment(WatchAppModel.self) private var model
+
+    var body: some View {
+        let items = model.todayItems
+        List {
+            if model.notificationsUndetermined && items.contains(where: \.onWatch) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Get a tap on your wrist when a meeting on your watch starts, so you can record it.")
+                        .font(.footnote)
+                    Button("Continue") { model.allowNotifications() }
+                        .buttonStyle(.borderedProminent)
+                        .foregroundStyle(.black)
+                        .accessibilityIdentifier("watch-today-notifications-continue")
+                }
+                .listRowBackground(Color.white.opacity(0.08))
+            }
+            if items.isEmpty {
+                Text("Today's meetings from noFriction on your iPhone show here.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(items) { item in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(item.start.formatted(date: .omitted, time: .shortened))
+                        .font(.footnote.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    Text(item.title)
+                        .font(.headline)
+                        .lineLimit(2)
+                    if let line = Self.line(item) {
+                        Text(line)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    if Self.offersSwitch(item) {
+                        Toggle("On Apple Watch", isOn: Binding(get: { item.onWatch }, set: { model.setOnWatch(item, $0) }))
+                            .font(.footnote)
+                            .accessibilityIdentifier("watch-today-switch")
+                    }
+                }
+                .accessibilityElement(children: .contain)
+            }
+        }
+        .navigationTitle("Today")
+    }
+
+    /// The line under the title (A-9): where a planned meeting records, or
+    /// what happened to it. nil: the switch says it (ticked, on the watch).
+    static func line(_ item: WatchTodayItem) -> String? {
+        guard item.state == "planned" else { return stateText(item) }
+        guard item.record else { return "Not recording" }
+        switch item.recordOn {
+        case "watch": return nil
+        case "mac": return "Records on your Mac"
+        default: return "Records on iPhone"
+        }
+    }
+
+    /// The On Apple Watch switch: a planned meeting the iPhone or the watch records
+    static func offersSwitch(_ item: WatchTodayItem) -> Bool {
+        item.state == "planned" && item.recordOn != "mac"
+    }
+
+    static func stateText(_ item: WatchTodayItem) -> String {
+        switch item.state {
+        case "recording": item.onWatch ? "Recording on Apple Watch" : "Recording on iPhone"
+        case "recorded": item.onWatch ? "Recorded on Apple Watch" : "Recorded"
+        case "missed": item.reason.map { "Missed: \($0)" } ?? "Missed"
+        default: "Not recorded"
         }
     }
 }

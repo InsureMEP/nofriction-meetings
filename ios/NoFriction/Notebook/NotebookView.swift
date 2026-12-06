@@ -9,6 +9,8 @@ import SwiftUI
 struct NotebookView: View {
     let name: String
     @Query(sort: \Meeting.startedAt, order: .reverse) private var meetings: [Meeting]
+    /// Your day (the Always on notebook's page shows it above its sections, §5.7)
+    @Query private var dayNotes: [DayNote]
     @Environment(RecordingSession.self) private var session
     @Environment(AppRouter.self) private var router
     @State private var reviewing: ReviewPart?
@@ -40,6 +42,7 @@ struct NotebookView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 header(recordings, kind: kind)
+                if Notebook.matches(name, filter: AlwaysOnController.notebook) { yourDay(recordings) }
                 items(recordings, kind: kind)
                 // Review everything leads once there is something to review;
                 // until then it follows what was marked
@@ -112,6 +115,46 @@ struct NotebookView: View {
         .accessibilityIdentifier("notebook-ask")
     }
 
+    // MARK: Your day (the Always on notebook)
+    /// The last 7 days its recordings are from, newest first, each opening that day's Your day
+    private func yourDay(_ recordings: [Meeting]) -> some View {
+        var days: [String] = []
+        for m in recordings {
+            let d = TodayPlan.localDay(m.startedAt)
+            if !days.contains(d) { days.append(d) }
+            if days.count == 7 { break }
+        }
+        return PageSection(title: "Your day", count: 0) {
+            Card {
+                if days.isEmpty {
+                    EmptyLine(text: "Your day turns a day's recordings into one page of notes.")
+                } else {
+                    ForEach(days, id: \.self) { day in
+                        NavigationLink {
+                            YourDayPage(day: day)
+                        } label: {
+                            HStack(spacing: 10) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(YourDayPage.dayLabel(day)).font(.body.weight(.medium))
+                                    Text(YourDayPage.linkTitle(dayNotes.first { $0.day == day }))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer(minLength: 0)
+                                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                                    .accessibilityHidden(true)
+                            }
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("notebook-your-day")
+                        if day != days.last { Divider().overlay(Theme.hairline) }
+                    }
+                }
+            }
+        }
+    }
     // MARK: Due / Action items / To-dos
 
     private func items(_ recordings: [Meeting], kind: RecordingKind) -> some View {

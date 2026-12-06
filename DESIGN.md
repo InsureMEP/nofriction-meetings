@@ -301,12 +301,24 @@ Settings has six sections: Recording, Transcription, AI, Sync, Subscription
 | The suggestion to record | **Up next**; button **Record \<name\>**; the other button **Record something else** | Smart start, Auto-detect, Suggested |
 | Declining it | **Not now** | Dismiss, Snooze |
 | A notebook's page | the notebook's name; sections **Due** (class) / **Action items** (meeting) / **To-dos** (personal), **On the test and questions** / **Follow ups and questions** / **To remember and questions**, **Review everything** | Dashboard, Course home, Hub |
-| The settings | **Remind me when something starts**, **Record by itself**, **Make notes automatically** | Auto-detect, Ambient, Smart |
+| The settings | **Remind me when something starts**, **Record usual notebooks and calls by itself** (called Record by itself in prose; calendar meetings are recorded by **Today**), **Make notes automatically** | Auto-detect, Ambient, Smart |
 | A unit of study | lesson | module, chapter |
 | A course | lesson set / course | class (that is a recording type) |
 | Make one from a recording | **Make lesson** (verb and button, Lessons and a Class recording in Recordings; owner decision 2026-10-10); **Make again** to replace it | Generate |
 | Add someone else's lesson | **Import a lesson…** | Download, Install |
 | Settings / Help | Settings, Help | System, Overlay, Admin Console, Docs |
+| The day's list (docs/AUTO_RECORDING.md §4) | **Today** | Schedule, Agenda, Autopilot |
+| Turning it on | Settings → Recording → Starting → **Plan today from my calendar** | Auto-record, Smart record |
+| A meeting's switch | **Record** | Auto, Arm |
+| Which device | **Record on**: **This Mac** · **iPhone** · **Apple Watch** | Device target |
+| Screens choice | **Screens**: **None** · **Whole screen** · **Meeting window** | Capture mode, Screen recording |
+| Why it is ticked | "Recorded before", "Has a call link", "Your rule", "You picked it" (and "You declined") | |
+| Always-on audio | **Always on** (setting, card, notebook name) | Ambient, Passive, Listening mode |
+| A rule | **Always record** / **Never record** + "this series", "meetings with \<name\>", "meetings with a call link" | Policy, Filter |
+| End-of-day notes | **Your day**; buttons **Make Your day** / **Make again** | Daily digest, Recap |
+| Quiet hours | **Quiet hours** | Do not disturb |
+| The notice | **Copy recording notice**; the first-time notices' buttons **Continue** / **Not now** | Allow |
+| Logging in | Settings → General → **Open at login** | Launch at startup |
 
 Note: the 3.8.0 preview button said *Generate* (owner-decision D2, verbatim
 *"generate button"*). Since the feature shipped (owner decision 2026-10-10) the

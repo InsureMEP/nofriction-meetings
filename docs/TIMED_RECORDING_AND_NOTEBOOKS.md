@@ -68,6 +68,8 @@ Only a click or tap on a Record button shows it. Every other start uses the reme
 | "Start New Segment" (75-minute prompt) | No: keeps the type, the notebook and the time that was left |
 | **Up next** card, the tray's **Record \<name\>**, **Record by itself** (`up_next.rs`) | No: the suggestion carries its own type, length and notebook (`planFor` in `src/lib/upNextLogic.ts`, `remember: false`, so the sheet's remembered answers stay the user's). It still goes through `start_recording` |
 | A notebook page's **Record** | No: that notebook, its usual type, the remembered length |
+| **Today** (a ticked meeting of the day's plan, `autorecord.rs`; the tray's **Today ▸** only ticks) | No: the item's **Type** and **Notebook**, **No limit**, automatic stop always on; started from the backend through `start_recording_core` (`started_by = 'today'`), window open or not ([AUTO_RECORDING.md](AUTO_RECORDING.md) §5.3) |
+| **Always on** conversations (`always_on.rs`) | No: type Personal, notebook **Always on**, no limit; a conversation's recording is made at its first line, not by a start (`started_by = 'always_on'`, §5.5) |
 
 On iOS the Record button shows the sheet (after the one-time recording notice the first time). The `-NFAutoRecord` test start uses the remembered length.
 

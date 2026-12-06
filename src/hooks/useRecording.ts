@@ -46,6 +46,27 @@ export function useRecording() {
         };
     }, []);
 
+    // Any start (Today and Up next start from the backend, with the window
+    // closed or asleep): the window adopts the recording, so the capture
+    // bar shows when it comes back (docs/AUTO_RECORDING.md §6.5)
+    useEffect(() => {
+        let disposed = false;
+        let off: (() => void) | null = null;
+        listen<{ meetingId: string }>("recording-started", (e) => {
+            const meetingId = e.payload?.meetingId;
+            if (!meetingId) return;
+            setState((prev) =>
+                prev.isRecording && prev.meetingId === meetingId
+                    ? prev
+                    : { ...prev, isRecording: true, isPaused: false, meetingId, duration: 0, videoFrames: 0, audioSamples: 0 },
+            );
+        }).then((fn) => (disposed ? fn() : (off = fn)));
+        return () => {
+            disposed = true;
+            off?.();
+        };
+    }, []);
+
     // Poll recording status while recording
     useEffect(() => {
         if (state.isRecording && !state.isPaused) {

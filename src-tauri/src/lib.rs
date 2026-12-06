@@ -112,6 +112,15 @@ pub mod search;
 pub mod sync;
 // Export a recording as a package: Markdown, web page, screens, transcript (docs/EXPORT.md)
 pub mod export_package;
+// Today and Always on: scheduled automatic recording, always-on audio (docs/AUTO_RECORDING.md)
+pub mod autorecord;
+pub mod always_on;
+pub mod meeting_apps;
+pub mod recording_state;
+pub mod day_notes;
+pub mod login_item;
+#[cfg(test)]
+pub(crate) mod test_log;
 
 use parking_lot::RwLock;
 use std::sync::Arc;
@@ -498,6 +507,8 @@ pub fn run() {
             space::commands::start_housekeeping(handle.clone());
             // Up next: the calendar, the user's routine and call apps (up_next.rs)
             up_next::live::start_monitor(handle.clone());
+            // Keep Always on for: 90 s after launch, then daily (always_on.rs)
+            always_on::retention::start(handle.clone());
             // StoreKit: start the Transaction.updates listener and load the
             // current entitlement (no-op outside the `mas` build).
             store::start(handle.clone());
@@ -1005,9 +1016,40 @@ pub fn run() {
             lessons::commands::lessons_reset_progress,
             lessons::commands::lessons_set_dir,
             lessons::commands::lessons_get_progress,
+            // Today (docs/AUTO_RECORDING.md §6.3)
+            commands::today::today_get,
+            commands::today::today_refresh,
+            commands::today::today_set_item,
+            commands::today::today_set_enabled,
+            commands::today::today_rules_list,
+            commands::today::today_rule_add,
+            commands::today::today_rule_delete,
+            commands::today::meeting_apps_installed,
+            // Always on, notice, Open at login, Your day (docs/AUTO_RECORDING.md §6.3)
+            commands::always_on::always_on_set,
+            commands::always_on::always_on_status,
+            commands::always_on::always_on_pause,
+            commands::always_on::always_on_resume,
+            commands::always_on::quiet_hours_set,
+            commands::always_on::always_on_keep_set,
+            commands::always_on::always_on_keep_preview,
+            commands::always_on::recording_opened,
+            commands::always_on::recording_notice_get,
+            commands::always_on::recording_notice_set,
+            commands::always_on::recording_notice_copy,
+            commands::always_on::login_item_status,
+            commands::always_on::login_item_set,
+            commands::always_on::your_day_get,
+            commands::always_on::your_day_make,
         ])
         .on_window_event(|window, event| {
             match event {
+                // The window came to the front: Today plans if it's a new day
+                tauri::WindowEvent::Focused(true) => {
+                    if window.label() == "main" {
+                        autorecord::live::MONITOR.note_front();
+                    }
+                }
                 tauri::WindowEvent::CloseRequested { api, .. } => {
                     #[cfg(target_os = "macos")]
                     {

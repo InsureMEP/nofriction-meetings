@@ -287,6 +287,13 @@ pub fn reminder(s: &UpNext) -> (String, String) {
     (title, "Click to record it.".to_string())
 }
 
+/// Does Record by itself start this suggestion? The routine and call app
+/// ones; calendar events start only through Today (docs/AUTO_RECORDING.md
+/// §5.3, D12).
+pub fn starts_by_itself(s: &UpNext, record_by_itself: bool) -> bool {
+    record_by_itself && s.source != "calendar"
+}
+
 /// The notification when Record by itself began a recording.
 pub fn started_notice(s: &UpNext) -> (String, String) {
     let what = if s.source == "call" { "this call".to_string() } else { s.title.clone() };
@@ -408,8 +415,10 @@ pub mod live {
         CURRENT.lock().clone()
     }
 
+    /// A recording runs (Always on doesn't count: it neither hides Up next
+    /// nor blocks the call card, docs/AUTO_RECORDING.md §6.4).
     fn is_recording(state: &AppState) -> bool {
-        state.capture_engine.read().is_recording()
+        crate::recording_state::active_for(state).is_recording()
     }
 
     async fn setting_on(state: &AppState, key: &str, default: bool) -> bool {
@@ -459,7 +468,15 @@ pub mod live {
         // EventKit off the async threads (it can take a moment the first time)
         let events = tokio::task::spawn_blocking(move || client.read().current_events()).await.ok()?;
         let pool = state.database.pool();
+        let today_on = setting_on(state, crate::autorecord::ENABLED_SETTING, false).await;
         for event in events.into_iter().filter(|e| !e.title.trim().is_empty()).take(6) {
+            // Ticked in Today for this Mac: Today starts it, it isn't suggested
+            if today_on
+                && crate::autorecord::store::ticked_for_device(pool, &today(), &event.event_id, crate::autorecord::RecordOn::Mac)
+                    .await
+            {
+                continue;
+            }
             let last = sqlx::query(
                 "SELECT class_name, recording_kind FROM meetings WHERE title = ? COLLATE NOCASE ORDER BY started_at DESC LIMIT 1",
             )
@@ -531,7 +548,7 @@ pub mod live {
                 let Some(state) = app.try_state::<AppState>() else { return };
                 if is_recording(&state) {
                     let (t, b) = started_notice(&s);
-                    crate::notifications::post(&app, &t, &b);
+                    crate::notifications::post_started(&app, &t, &b);
                     return;
                 }
             }
@@ -595,6 +612,11 @@ pub mod live {
             tokio::time::sleep(std::time::Duration::from_secs(8)).await;
             let mut last_key: Option<String> = None;
             loop {
+                // Today first: one loop decides every start (autorecord.rs)
+                crate::autorecord::live::tick_app(&app).await;
+                // Then Always on (always_on.rs) and Your day by itself (day_notes.rs)
+                crate::always_on::live::tick_app(&app).await;
+                crate::day_notes::auto::tick_app(&app).await;
                 if let Some(state) = app.try_state::<AppState>() {
                     sample_calls(&state).await;
                     let next = compute(&state).await;
@@ -604,7 +626,7 @@ pub mod live {
                         let _ = app.emit(CHANGED_EVENT, &next);
                         refresh_tray(&app, next.as_ref()).await;
                         if let Some(s) = &next {
-                            if setting_on(&state, AUTO_START_SETTING, false).await {
+                            if starts_by_itself(s, setting_on(&state, AUTO_START_SETTING, false).await) {
                                 log::info!("Up next: starting by itself ({})", s.source);
                                 let _ = app.emit(START_EVENT, s);
                                 confirm_started(app.clone(), s.clone());
@@ -946,5 +968,23 @@ mod tests {
         c.dismiss();
         assert_eq!(c.tick(teams, false, t0 + D::from_secs(30)), None);
         assert_eq!(c.tick(teams, false, t0 + D::from_secs(30 + CALL_HOLD_SECS)), Some("Microsoft Teams".to_string()));
+    }
+
+    #[test]
+    fn record_by_itself_never_starts_a_calendar_suggestion() {
+        let s = |source: &str| UpNext {
+            source: source.into(),
+            key: format!("{}:x", source),
+            title: "Standup".into(),
+            detail: String::new(),
+            notebook: None,
+            recording_kind: "meeting".into(),
+            duration: "none".into(),
+        };
+        // Calendar events start only through Today (D12)
+        assert!(!starts_by_itself(&s("calendar"), true));
+        assert!(starts_by_itself(&s("routine"), true));
+        assert!(starts_by_itself(&s("call"), true));
+        assert!(!starts_by_itself(&s("routine"), false));
     }
 }

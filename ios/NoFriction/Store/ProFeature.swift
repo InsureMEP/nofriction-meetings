@@ -20,6 +20,8 @@ enum ProFeature: String, CaseIterable, Identifiable, Sendable {
     /// Make lesson (Mac today; the iPhone has no Lessons yet). Taking a
     /// lesson stays free.
     case lessons
+    /// A page of notes for a day (docs/AUTO_RECORDING.md §5.7).
+    case yourDay = "your_day"
 
     var id: String { rawValue }
 
@@ -36,12 +38,13 @@ enum ProFeature: String, CaseIterable, Identifiable, Sendable {
         case .transcribePlaying: "Transcribe what's playing is part of noFriction Pro"
         case .obsidian: "Export to Obsidian is part of noFriction Pro"
         case .lessons: "Making lessons is part of noFriction Pro"
+        case .yourDay: "Your day is part of noFriction Pro"
         }
     }
 
     var group: ProGroup {
         switch self {
-        case .ai, .notes, .followUp, .reviewGuide, .topics, .lessons: .study
+        case .ai, .notes, .followUp, .reviewGuide, .topics, .lessons, .yourDay: .study
         case .chat: .chat
         case .sync: .sync
         case .transcribePlaying: .playing

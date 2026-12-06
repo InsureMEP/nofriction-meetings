@@ -11,6 +11,95 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 On `main`, not in a build yet.
 
+## [Mac 4.3.0 (52) · iPhone and iPad 2.2.0 (17)] - 2026-12-06
+
+Today and Always on on the Mac, iPhone, iPad and Apple Watch
+(docs/AUTO_RECORDING.md), with the Fadell audit fixes
+(docs/design/FADELL_AUDIT_AUTO_RECORDING.md) and the Lessons fixes. For
+internal TestFlight only: not submitted for review until the device checks
+in docs/LAUNCH_CHECKLIST.md pass. The build numbers are the ones the
+release scripts take next; see docs/RELEASE_STATUS.md for the upload state.
+
+### Added
+- **Today (Mac, iPhone, iPad, Apple Watch).** Once a day, the first time
+  noFriction runs or comes to the front, it reads your calendar and lists
+  the day's meetings. Meetings like ones you recorded before, meetings
+  with a call link and meetings matched by your rules come ticked; untick
+  any you don't want. Ticked meetings record by themselves when they
+  start and stop when they're over (at the latest 30 minutes after the
+  event ends). Each meeting has **Record on** (which device) and
+  **Screens** (None, Whole screen or Meeting window on the Mac;
+  screenshots only). Off until you turn on **Plan today from my
+  calendar**. On iPhone and iPad a meeting starts by itself while the app
+  is open or Always on is running, and otherwise takes one tap; on the
+  watch it takes one tap unless Always on is running.
+- **Always on (Mac, iPhone, iPad, Apple Watch).** The microphone stays on
+  in the background and what's said is transcribed as it's said (on the
+  watch, by the iPhone a few minutes behind), saved as Personal
+  recordings in an **Always on** notebook, one per conversation. A
+  meeting recording takes the microphone and Always on resumes after it.
+  Always on audio is kept 7 days, then only the transcript. **Keep Always
+  on for** sets how long transcripts are kept; the default, **90 days if
+  unused**, deletes conversations older than 90 days that you never
+  opened, marked, typed into or used in Your day. While it listens, the
+  Record screen's headline says "Always on is listening" with a red dot.
+  On the Mac, **Pause for 1 hour** listens again by itself.
+- **Rules and quiet hours.** Always or never record a series, a person or
+  meetings with a call link, from a meeting's **Always record…** menu,
+  with **Undo**. Quiet hours pause Always on. On iPhone, the end of quiet
+  hours and an overnight plan arrive as one notification.
+- **Open at login (Mac)**, off unless you turn it on: in Settings →
+  Recording → Starting, and offered (unticked) when you turn on Today or
+  Always on.
+- **Copy recording notice** puts your "I'm recording" text on the
+  clipboard, also from a button on every automatic start notification
+  (Mac and iPhone). Every automatic start says "Tell people you're
+  recording." On iPhone, a start from tapping the Today notification
+  posts no second notification.
+- **Live Activity and Control Center controls (iPhone and iPad)** for
+  Record and Always on (under Always on: the conversation's minutes,
+  **Mark** and **Turn off**), and a **watch complication** for Always on
+  ("Always on: On" / "Always on: Off"). The watch's Today page says where
+  each meeting records and why one was missed.
+- **Your day (Pro).** End-of-day notes from the day's recordings, offered
+  on days with 2 or more recordings or an Always on conversation.
+- **Today on both devices (Pro, part of Sync).** The day's plan syncs
+  between Mac and iPhone so only one device records each meeting.
+- **On the Mac**: the Record screen shows the **Today** card, then
+  **Always on** (one row with a switch while it's off); with Today off it
+  offers **Plan today**. The menu-bar icon gets **Today ▸** (tick a meeting on or off),
+  **Always on** and **Copy recording notice**, and turns into a red dot
+  while anything records. Recordings groups a day's Always on
+  conversations into one line ("Always on · 6 conversations · 3 h 10 min")
+  and a Today recording says "Recorded by itself (Today)". Settings gets,
+  under Recording, **Plan today from my calendar** and **Open at login**
+  (in Starting), **Rules** (while Today is on), **Always on**, **Quiet
+  hours** (while Always on is on), **Keep Always on for** and the
+  **Recording notice** text.
+
+### Changed
+- **Record by itself (Mac)** is labeled **Record usual notebooks and calls
+  by itself**; calendar meetings are recorded by Today.
+
+### Fixed
+- **Always on (iPhone)**: deleting a conversation right after its audio
+  moved to a new 5-minute part also removes that part, so the next
+  conversation no longer carries the deleted audio.
+- **Lessons checkpoints count each question once (Mac).** A checkpoint
+  submission that repeats one correct answer for every slot no longer
+  passes at 100%; each question is graded once, and the score is still out
+  of at least the checkpoint's `presentCount` questions.
+- **Lessons trainer results are announced (Mac).** The adaptive trainer's
+  Correct / Not quite verdict now reads out through a `role="status"`
+  region, like checkpoint and exam results (WCAG 4.1.3).
+- **Lessons final exam unlocks only on graded checkpoints (Mac).** Saving
+  lesson progress can no longer mark a checkpoint passed or raise its best
+  score; only a checkpoint graded in Rust sets them, so the exam and
+  certificate can't be unlocked without passing all checkpoints. The
+  placement diagnostic likewise grades each question once, with unanswered
+  questions wrong, so a repeated correct answer can't mark a concept
+  mastered.
+
 ## [Mac 4.2.0 (51) · iPhone and iPad 2.1.0 (16)] - 2026-11-24
 
 Storage on both apps (docs/STORAGE.md). Built from `main` (`9a799e7`),

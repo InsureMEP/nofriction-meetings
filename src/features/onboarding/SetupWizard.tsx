@@ -171,7 +171,7 @@ function PermissionsStep() {
                             ? "Allowed"
                             : calDenied
                               ? "Turned off. Allow it in System Settings to name recordings after your events."
-                              : "Names recordings after your events and lists who was there. Optional."
+                              : "Names recordings after your events and can record the meetings you pick by themselves. Optional."
                     }
                 >
                     {calDenied ? (

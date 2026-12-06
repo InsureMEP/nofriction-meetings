@@ -344,23 +344,45 @@ pub trait Completer: Send + Sync {
 /// `max`. True when it stopped (or never was on); false when it is still on
 /// after `max`.
 pub async fn wait_while(mut recording: impl FnMut() -> bool, step: std::time::Duration, max: std::time::Duration) -> bool {
+    wait_for_stop(move || recording().then_some(true), step, max).await
+}
+
+/// [`wait_while`] where only a recording's wait counts toward `max`:
+/// `recording()` is None when nothing is recorded, Some(true) for a
+/// recording, Some(false) for an open Always on conversation. Back-to-back
+/// conversations in a room that is never quiet can go on all day, so work
+/// waits for them without giving up.
+pub async fn wait_for_stop(
+    mut recording: impl FnMut() -> Option<bool>,
+    step: std::time::Duration,
+    max: std::time::Duration,
+) -> bool {
     let mut waited = std::time::Duration::ZERO;
-    while recording() {
+    while let Some(counts) = recording() {
         if waited >= max {
             return false;
         }
         tokio::time::sleep(step).await;
-        waited += step;
+        if counts {
+            waited += step;
+        }
     }
     true
 }
 
-/// Whether a recording is running right now. False before the app is up.
+/// Whether something is being recorded right now: a recording, or an open
+/// Always on conversation (Always on listening to silence records nothing).
+/// False before the app is up.
 pub fn recording_now() -> bool {
+    recording_kind_now().is_some()
+}
+
+/// What [`wait_for_stop`] waits on now (`recording_state::Active::waits`).
+pub fn recording_kind_now() -> Option<bool> {
     use tauri::Manager;
     crate::notifications::app()
-        .and_then(|app| app.try_state::<crate::AppState>().map(|s| s.capture_engine.read().is_recording()))
-        .unwrap_or(false)
+        .and_then(|app| app.try_state::<crate::AppState>().map(|s| crate::recording_state::active_for(&s).waits()))
+        .flatten()
 }
 
 /// The user's AI for work nobody clicked for (automatic notes, the topics
@@ -372,13 +394,14 @@ pub struct BackgroundCompleter;
 impl BackgroundCompleter {
     const STEP: std::time::Duration = std::time::Duration::from_secs(5);
     /// A recording has no limit, so this is only a bound on a stuck state
+    /// (waiting for an Always on conversation doesn't count toward it)
     const MAX: std::time::Duration = std::time::Duration::from_secs(6 * 3600);
 }
 
 #[async_trait::async_trait]
 impl Completer for BackgroundCompleter {
     async fn complete(&self, msgs: Vec<Msg>, opts: Opts) -> Result<String, AiError> {
-        if !wait_while(recording_now, Self::STEP, Self::MAX).await {
+        if !wait_for_stop(recording_kind_now, Self::STEP, Self::MAX).await {
             return Err(AiError::Other("A recording is still running; try again after it stops.".into()));
         }
         crate::ai::complete_text(msgs, opts).await

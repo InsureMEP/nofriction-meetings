@@ -24,7 +24,20 @@ explanation and the paywall (feature key `sync`).
 | `meeting_references` | `MeetingReference` | `ref` |
 | `meeting_topics` | `MeetingTopic` | `topic` |
 | `screen_states` with a picture, and legacy `frames` (`sync_id`) | `Snapshot` (`syncID`, `source`) | `screen` + its file (`want` / `blob`) |
+| `autorecord_plan_items` (Today's list, by `sync_id`) | `PlanItem` (`syncID`) | `plan` |
+| `autorecord_rules` (by `sync_id`) | `TodayRule` (`syncID`) | `rule` |
 | deletions of any of the above | | `gone` |
+**Today** (docs/AUTO_RECORDING.md §9): with sync the Mac and the iPhone
+share one plan per day and the standing rules, so **Record on** can name
+either device and only the device named records an item. The Today lists
+are the exception to "ticks stay on the device" (below): their Record,
+Record on, Screens, Type and Notebook choices travel. Plan items older than
+30 days are deleted on both devices (each delete is a `gone`); rules stay
+until deleted. Always on settings, notices, quiet hours and Your day don't
+sync. A recording also carries who started it (`startedBy`) and when it
+was first opened or used in a Your day on any device (`opened`: the
+earliest wins, even over a newer version of the recording, and it is never
+cleared), so "90 days if unused" keeps it on every device.
 
 A recording's fields: title, start and end, type (Meeting · Class ·
 Personal), notebook, planned length, and the calendar fields (event, planned
@@ -105,10 +118,10 @@ syncs when the app comes to the foreground, when a recording stops, and on
 
 ```
 iPhone                                   Mac
-hello {device_id, nonce_p}          →
+hello {device_id, nonce_p, caps?}   →
                                     ←    challenge {nonce_m, proof_m}
 auth {proof_p}                      →
-                                    ←    welcome {device_id, name}
+                                    ←    welcome {device_id, name, caps?}
 batch {phase:"removals", items, last} →  (repeated until last)
                                     ←    applied {}
 pull {since}                        →
@@ -123,6 +136,13 @@ blobs_end {missing}                 →
 done {}                             →
 ```
 
+- **Capabilities.** `caps` lists what a device syncs beyond version 1:
+  `["today"]` for Today's `plan` and `rule` items. A device without the
+  field (an older version) never gets those items: an older parser fails a
+  whole batch on an item kind it doesn't know. The Mac sends a device's
+  whole plan and rules the first session it says `today`, then only
+  changes. From this version on, a batch item whose `k` isn't known is
+  skipped (a known kind that is malformed still fails the batch).
 - **Authentication.** `nonce_p` and `nonce_m` are 32 random bytes (base64).
   `proof_m = HMAC-SHA256(secret, "nfsync-v1 mac" ‖ nonce_p ‖ nonce_m)` proves
   the Mac holds the secret, `proof_p = HMAC-SHA256(secret, "nfsync-v1 phone"
@@ -155,7 +175,7 @@ Each item has `"k"`. Times are integer milliseconds since 1970.
 
 | `k` | Fields |
 |-----|--------|
-| `recording` | `id`, `title`, `started`, `ended?`, `kind` (`meeting`/`class`/`personal`), `notebook?`, `planned?` (minutes), `cal?` {`event?`, `start?`, `end?`, `location?`, `url?`, `notes?`}, `people` [{`email`, `name?`, `role`}], `mod` |
+| `recording` | `id`, `title`, `started`, `ended?`, `kind` (`meeting`/`class`/`personal`), `notebook?`, `planned?` (minutes), `cal?` {`event?`, `start?`, `end?`, `location?`, `url?`, `notes?`}, `people` [{`email`, `name?`, `role`}], `mod`, `startedBy?` (`today`/`up_next`/`always_on`; older versions ignore it), `opened?` (ms; earliest wins; older versions ignore it) |
 | `line` | `id`, `rec`, `text`, `at`, `dur?` (ms), `speaker?`, `src?` (`screen`: heard from what was playing during iPhone screen capture, `Segment.source`; the Mac keeps it in `transcripts.source`) |
 | `edit` | `id`, `rec`, `keep` (see below) |
 | `strike` | `id`, `rec`, `target` (`words`/`line`/`screen`), `from?`, `to?`, `created`, `reason?`, `line?` (id of the line holding the marker), `count?` (screens it removed) |
@@ -164,7 +184,9 @@ Each item has `"k"`. Times are integer milliseconds since 1970.
 | `ref` | `id`, `rec`, `url`, `title?`, `note?`, `created`, `mod` |
 | `topic` | `id`, `rec`, `label`, `key`, `conf` (0–1000), `source` (`ai`/`user`), `created` |
 | `screen` | `id`, `rec`, `at` (when it was taken), `end?` (until when it was on screen, Mac), `src` (`photo`/`screen`), `ext` (`jpg`/`png`), `size`, `sha` (SHA-256, hex) |
-| `gone` | `entity` (`recording`/`line`/`mark`/`ref`/`topic`/`notes`/`screen`), `id`, `rec?` |
+| `plan` | `sync_id`, `day` (`YYYY-MM-DD`), `event_key`, `title`, `start`, `end`, `meeting_url?`, `record`, `record_on` (`mac`/`iphone`/`watch`), `screens` (`none`/`whole`/`window`/`ask`), `why`, `user_set`, `kind?`, `notebook?`, `state` (`planned`/`recording`/`recorded`/`missed`/`canceled`), `reason?`, `recording?` (the recording's id), `mod` |
+| `rule` | `sync_id`, `kind` (`series`/`person`/`call_link`), `value`, `label`, `action` (`always`/`never`), `record_on`, `screens`, `mod` |
+| `gone` | `entity` (`recording`/`line`/`mark`/`ref`/`topic`/`notes`/`screen`/`plan`/`rule`), `id`, `rec?` |
 
 Strike markers inside line text use one canonical form on the wire,
 `⟦stricken:<uuid>⟧`; the Mac stores `⟦strickenid<32 hex>⟧` and the iPhone
@@ -201,7 +223,20 @@ the iPhone are saved on the Mac as Markdown (`model_used =
   again. On the iPhone a typed note the Mac deleted or changed updates the
   section in the same step (`TypedNoteStore.removeFromNotes`,
   `followInNotes`). Ticks on a notebook's page, "Not now" and the iPhone's
-  reminders stay on the device.
+  reminders stay on the device. Today's lists are the exception: `plan`
+  and `rule` items travel (with sync, Pro).
+- **Today's plan items** (`autorecord.rs` `merge_synced`, iPhone
+  `TodayPlan.mergeSynced`; `TodayFixtures/sync_merge.json` holds both):
+  last writer wins by `mod`, the iPhone's copy winning a tie; `state` only
+  moves forward (`planned → recording → recorded` or `missed` or
+  `canceled`), so an older state never replaces a newer one whatever `mod`
+  says, and Recorded beats Missed. The calendar's event id stays each
+  device's own; a recording link is never lost. Two items for the same day
+  and `event_key` with different sync ids (both devices planned before they
+  synced) keep the one set by hand, else the later `mod`, else the smaller
+  sync id; the other becomes a `gone` on both devices. Rules: last writer
+  wins; two for the same kind and value keep the later. Only the device
+  named in `record_on` starts an item.
 - **Last writer wins per record** for recordings, notes, marks and
   references: the item with the later `mod` replaces the other. The Mac
   stamps `mod` when a row changes (triggers on each table write
@@ -282,6 +317,9 @@ gone is removed. `gone` for a line removes the whole line the same way, and
   earned them. If syncing is added later, a struck/deleted-recording tombstone
   triggers the receiver's own purge of any `generated` lesson, and removed
   transcript text is never sent — the same rule as every other item here.
+- **Today before the first sync of the day**: each device follows its own
+  copy of the plan, so a meeting ticked on both can be recorded twice. Once
+  they have synced it can't. Settings → Sync says so.
 - Topics: new topics and removed topics sync; renaming a topic doesn't
   (yet). AI topics are deleted by each device's own purge after an edit.
 - Notes made on the iPhone replace the Mac's when they are newer, and the

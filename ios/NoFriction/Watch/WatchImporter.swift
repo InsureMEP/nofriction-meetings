@@ -42,6 +42,12 @@ final class WatchImporter {
 
     let context: ModelContext
     var env: Environment
+    /// Always on parts from the watch (docs/AUTO_RECORDING.md §8.3): run
+    /// after this queue, so there is one recognizer at a time
+    var alwaysOn: AlwaysOnImporter?
+    /// A recording started from a watch Today item (its `planItemId`): the
+    /// iPhone links it to the item (§8.4)
+    var linkTodayItem: ((String, Meeting) -> Void)?
     /// The meeting being transcribed right now
     private(set) var activeMeetingID: UUID?
     private var runner: Task<Void, Never>?
@@ -153,6 +159,7 @@ final class WatchImporter {
                 MeetingLinker.link(record, to: event, in: context)
             }
             applyWatchFields(metadata, to: record)
+            if let item = metadata.planItemID { linkTodayItem?(item, record) }
             // Like a live recording: a calendar event names it, else its notebook
             if RecordingSession.isDefaultTitle(record.title), let notebook = record.courseName {
                 record.title = RecordingSession.notebookTitle(notebook, at: metadata.startedAt)
@@ -253,6 +260,7 @@ final class WatchImporter {
             attempted.insert(next)
             await transcribe(meetingID: next)
         }
+        if !Task.isCancelled, env.mayTranscribe() { await alwaysOn?.run() }
     }
 
     /// At launch: failed transcriptions get one more automatic try.

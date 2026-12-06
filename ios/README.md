@@ -44,11 +44,18 @@ ASC_KEY_ID=… ASC_ISSUER_ID=… ASC_KEY_PATH=~/keys/AuthKey_….p8 \
 
 Export settings live in `ExportOptions.plist`. The API key is read from the
 environment only; never commit it. The archive and IPA must contain the watch
-app and the screen-capture extension; the script checks both (same
-version/build, signed, the extension with the App Group) and the credential
-scan covers them. Manual signing needs profiles for the watch app
-(`NF_WATCH_PROFILE_UUID`) and the extension (`NF_BROADCAST_PROFILE_UUID`);
-see the script header, docs/WATCH_APP.md and docs/SCREEN_CAPTURE_IOS.md.
+app with its complication, the screen-capture extension and the Live
+Activity / controls extension; the script checks each (same version/build,
+signed, the extensions with their App Group) and the credential scan covers
+them. Manual signing needs profiles for the watch app
+(`NF_WATCH_PROFILE_UUID`), the screen-capture extension
+(`NF_BROADCAST_PROFILE_UUID`), the Live Activity extension
+(`NF_WIDGETS_PROFILE_UUID`, App ID `com.nofriction.meetings.widgets` with
+`group.com.nofriction.meetings`) and the complication
+(`NF_WATCH_WIDGETS_PROFILE_UUID`, App ID
+`com.nofriction.meetings.watchkitapp.widgets` with
+`group.com.nofriction.meetings.watch`); see the script header,
+docs/WATCH_APP.md, docs/SCREEN_CAPTURE_IOS.md and docs/AUTO_RECORDING.md.
 
 ## App Store screenshots
 

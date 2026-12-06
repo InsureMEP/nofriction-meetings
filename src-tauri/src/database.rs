@@ -27,6 +27,10 @@ pub struct Meeting {
     /// reads as "meeting"
     #[serde(default = "default_recording_kind")]
     pub recording_kind: String,
+    /// Who started it: None = the owner; "today", "up_next", "always_on"
+    /// (docs/AUTO_RECORDING.md §6.2)
+    #[serde(default)]
+    pub started_by: Option<String>,
 }
 
 fn default_recording_kind() -> String {
@@ -35,7 +39,7 @@ fn default_recording_kind() -> String {
 
 /// Columns read into [`Meeting`] by [`meeting_from_row`].
 pub(crate) const MEETING_COLUMNS: &str =
-    "id, title, started_at, ended_at, duration_seconds, planned_minutes, class_name, recording_kind";
+    "id, title, started_at, ended_at, duration_seconds, planned_minutes, class_name, recording_kind, started_by";
 
 /// A `meetings` row selected with [`MEETING_COLUMNS`].
 pub(crate) fn meeting_from_row(r: &sqlx::sqlite::SqliteRow) -> Meeting {
@@ -58,6 +62,7 @@ pub(crate) fn meeting_from_row(r: &sqlx::sqlite::SqliteRow) -> Meeting {
         )
         .as_str()
         .to_string(),
+        started_by: r.get("started_by"),
     }
 }
 
@@ -1103,6 +1108,9 @@ impl DatabaseManager {
         // Topics and chat with your recordings (docs/TOPICS_AND_CHAT.md)
         crate::topics::ensure_schema(&mut conn).await?;
         crate::chat::ensure_schema(&mut conn).await?;
+        // Today: plan items, rules, Your day; meetings.started_by / plan_item_id
+        // (docs/AUTO_RECORDING.md §6.2)
+        crate::autorecord::ensure_schema(&mut conn).await?;
         // Sync change tracking: triggers on every synced table, so it runs
         // after all of them exist (docs/SYNC.md)
         crate::sync::store::ensure_schema(&mut conn).await?;
@@ -1133,6 +1141,7 @@ impl DatabaseManager {
             planned_minutes: None,
             class_name: None,
             recording_kind: default_recording_kind(),
+            started_by: None,
         })
     }
 
@@ -1209,7 +1218,11 @@ impl DatabaseManager {
 
     /// End a meeting
     pub async fn end_meeting(&self, id: &str) -> Result<(), sqlx::Error> {
-        let now = Utc::now();
+        self.end_meeting_at(id, Utc::now()).await
+    }
+    /// End a meeting at `now` (an Always on conversation ends at its last
+    /// speech, not when it is noticed)
+    pub async fn end_meeting_at(&self, id: &str, now: DateTime<Utc>) -> Result<(), sqlx::Error> {
         let now_str = now.to_rfc3339();
 
         // Get the start time to calculate duration
@@ -1375,6 +1388,8 @@ impl DatabaseManager {
             // Recording-derived (generated) lesson sets cascade with the
             // recording (docs/LESSONS.md §11.4); seed/imported are untouched.
             crate::lessons::purge_for_meeting(&mut conn, id).await?;
+            // Your day made from it is deleted; the day keeps its marker
+            crate::day_notes::purge_for_meeting(&mut conn, id).await?;
         }
 
         sqlx::query("DELETE FROM meetings WHERE id = ?")

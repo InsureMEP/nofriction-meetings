@@ -16,7 +16,8 @@ export type ProFeature =
     | "sync"
     | "transcribe_playing"
     | "obsidian"
-    | "lessons";
+    | "lessons"
+    | "your_day";
 
 export const PRO_FEATURE_KEYS: readonly ProFeature[] = [
     "ai",
@@ -29,6 +30,7 @@ export const PRO_FEATURE_KEYS: readonly ProFeature[] = [
     "transcribe_playing",
     "obsidian",
     "lessons",
+    "your_day",
 ];
 
 export function isProFeature(k: string): k is ProFeature {
@@ -48,6 +50,8 @@ const HEADLINES: Record<ProFeature, string> = {
     obsidian: "Export to Obsidian is part of noFriction Pro",
     // Make lesson (Mac). Taking a lesson stays free (docs/PRO.md).
     lessons: "Making lessons is part of noFriction Pro",
+    // A page of notes for a day (docs/AUTO_RECORDING.md §5.7)
+    your_day: "Your day is part of noFriction Pro",
 };
 
 /** Title of the paywall: names the feature that opened it, if any. */
@@ -119,6 +123,7 @@ export function groupFor(feature?: ProFeature | null): ProGroup["id"] | null {
         case "review_guide":
         case "topics":
         case "lessons":
+        case "your_day":
         case "ai":
             return "study";
         case "chat":
