@@ -97,6 +97,8 @@ final class AlwaysOnController {
         static let quietHours = "quietHours"
         /// When the pending "Quiet hours are over" reminder fires (seconds since 1970)
         static let quietOverAt = "alwaysOnQuietOverAt"
+        /// The morning plan's title riding on that reminder (A-5), kept when it moves
+        static let quietOverTitle = "alwaysOnQuietOverTitle"
     }
 
     /// Every conversation's notebook (the Mac's `always_on::NOTEBOOK`)
@@ -259,7 +261,7 @@ final class AlwaysOnController {
         if (try? QuietHours.contains(quietHours, now: env.now(), timeZone: env.timeZone())) == true { throw AlwaysOnError.quietHours }
         guard await env.requestMicrophone() else { throw AlwaysOnError.micDenied }
         env.defaults.set(true, forKey: Keys.enabled)
-        quietHoursChanged()
+        dropQuietOverReminder()
         try start()
     }
 
@@ -357,6 +359,7 @@ final class AlwaysOnController {
             if let end = QuietHours.nextEnd(quietHours, after: env.now(), timeZone: env.timeZone()) {
                 env.notify(Self.quietOverID, "Quiet hours are over", "Tap to turn Always on back on.", end)
                 env.defaults.set(end.timeIntervalSince1970, forKey: Keys.quietOverAt)
+                env.defaults.removeObject(forKey: Keys.quietOverTitle)
             }
         case .failed: env.notify("always-on-stopped", "Always on stopped", "Tap to turn it back on.", nil)
         }
@@ -369,16 +372,40 @@ final class AlwaysOnController {
         let at = env.defaults.double(forKey: Keys.quietOverAt)
         guard at > 0, Date(timeIntervalSince1970: at) > env.now() else { return false }
         env.notify(Self.quietOverID, title, "Tap to turn Always on back on.", Date(timeIntervalSince1970: at))
+        env.defaults.set(title, forKey: Keys.quietOverTitle)
         return true
     }
 
-    /// Always on is back on, or quiet hours were changed: the pending
-    /// "Quiet hours are over" reminder no longer applies, so it goes and the
-    /// morning plan posts its own notice again.
-    func quietHoursChanged() {
+    /// Always on is back on: the pending "Quiet hours are over" reminder no
+    /// longer applies, so it goes and the morning plan posts its own notice again.
+    private func dropQuietOverReminder() {
         guard env.defaults.double(forKey: Keys.quietOverAt) > 0 else { return }
         env.defaults.removeObject(forKey: Keys.quietOverAt)
+        env.defaults.removeObject(forKey: Keys.quietOverTitle)
         env.cancelNotification(Self.quietOverID)
+    }
+
+    /// Quiet hours were changed in Settings. Stopped for them with the
+    /// reminder still to come (the key outlives a relaunch, the status
+    /// doesn't), it is the only way back, so it moves to the new end, or
+    /// comes now when the new quiet hours are already over.
+    func quietHoursChanged() {
+        let at = env.defaults.double(forKey: Keys.quietOverAt)
+        guard at > 0 else { return }
+        let pending = Date(timeIntervalSince1970: at) > env.now()
+        let planTitle = env.defaults.string(forKey: Keys.quietOverTitle)
+        let title = planTitle ?? "Quiet hours are over"
+        dropQuietOverReminder()
+        guard pending, !isEnabled else { return }
+        let now = env.now()
+        if (try? QuietHours.contains(quietHours, now: now, timeZone: env.timeZone())) == true,
+           let end = QuietHours.nextEnd(quietHours, after: now, timeZone: env.timeZone()) {
+            env.notify(Self.quietOverID, title, "Tap to turn Always on back on.", end)
+            env.defaults.set(end.timeIntervalSince1970, forKey: Keys.quietOverAt)
+            env.defaults.set(planTitle, forKey: Keys.quietOverTitle)
+        } else {
+            env.notify(Self.quietOverID, title, "Tap to turn Always on back on.", nil)
+        }
     }
 
     // MARK: Recordings take the microphone

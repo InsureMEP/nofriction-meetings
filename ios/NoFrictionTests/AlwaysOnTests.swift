@@ -353,11 +353,13 @@ final class AlwaysOnControllerTests: XCTestCase {
         XCTAssertFalse(c.mergePlanNotice(title: "Today: 1 meeting, 1 will record"), "it fired: the plan posts its own")
     }
 
-    /// Back on, or quiet hours changed, before their end: the reminder goes and the plan posts its own.
-    func testTurningBackOnOrChangingQuietHoursDropsTheirEndReminder() async throws {
+    /// Quiet hours changed while stopped for them: the reminder moves to the new end, or comes now.
+    /// Back on before their end: the reminder goes and the plan posts its own.
+    func testChangingQuietHoursMovesTheirEndReminderAndTurningBackOnDropsIt() async throws {
         let c = make()
         var cancelled: [String] = []
-        c.env.notify = { _, _, _, _ in }
+        var posted: [(id: String, title: String, at: Date?)] = []
+        c.env.notify = { id, title, _, at in posted.append((id, title, at)) }
         c.env.cancelNotification = { cancelled.append($0) }
         defaults.set("10:00-11:00", forKey: AlwaysOnController.Keys.quietHours)
         try await c.turnOn(noticeAccepted: true)
@@ -365,22 +367,49 @@ final class AlwaysOnControllerTests: XCTestCase {
         now = t0.addingTimeInterval(3600)   // 10:00 in Los Angeles
         c.tick()
         XCTAssertEqual(c.status, .stopped(.quietHours))
-        defaults.set(QuietHours.off, forKey: AlwaysOnController.Keys.quietHours)
+        // Shortened, still inside: the reminder moves to the new end
+        now = t0.addingTimeInterval(4500)   // 10:15
+        defaults.set("10:00-10:30", forKey: AlwaysOnController.Keys.quietHours)
         c.quietHoursChanged()
         XCTAssertEqual(cancelled, [AlwaysOnController.quietOverID])
-        XCTAssertFalse(c.mergePlanNotice(title: "Today: 4 meetings, 3 will record"), "the plan posts its own")
-
+        var reminder = try XCTUnwrap(posted.last)
+        XCTAssertEqual(reminder.id, AlwaysOnController.quietOverID)
+        XCTAssertEqual(reminder.title, "Quiet hours are over")
+        XCTAssertEqual(reminder.at, t0.addingTimeInterval(5400), "10:30")
+        // The plan rides on it, and stays on it when it moves again
+        XCTAssertTrue(c.mergePlanNotice(title: "Today: 4 meetings, 3 will record"))
+        defaults.set("10:00-10:45", forKey: AlwaysOnController.Keys.quietHours)
+        c.quietHoursChanged()
+        reminder = try XCTUnwrap(posted.last)
+        XCTAssertEqual(reminder.title, "Today: 4 meetings, 3 will record")
+        XCTAssertEqual(reminder.at, t0.addingTimeInterval(6300), "10:45")
+        // Turned off: already over, so the reminder comes now
+        now = t0.addingTimeInterval(4800)   // 10:20
+        defaults.set(QuietHours.off, forKey: AlwaysOnController.Keys.quietHours)
+        c.quietHoursChanged()
+        XCTAssertEqual(cancelled.count, 3)
+        reminder = try XCTUnwrap(posted.last)
+        XCTAssertEqual(reminder.id, AlwaysOnController.quietOverID)
+        XCTAssertEqual(reminder.title, "Today: 4 meetings, 3 will record")
+        XCTAssertNil(reminder.at, "now")
+        XCTAssertFalse(c.mergePlanNotice(title: "Today: 4 meetings, 3 will record"), "it came: the plan posts its own")
+        // Back on before their end: the reminder goes, nothing replaces it
         defaults.set("10:30-11:00", forKey: AlwaysOnController.Keys.quietHours)
         try await c.turnOn()
+        XCTAssertEqual(cancelled.count, 3, "nothing pending")
         now = t0.addingTimeInterval(5400)   // 10:30
         c.tick()
         XCTAssertEqual(c.status, .stopped(.quietHours))
-        now = t0.addingTimeInterval(7300)   // after 11:00
+        now = t0.addingTimeInterval(6000)   // 10:40, still inside
+        defaults.set(QuietHours.off, forKey: AlwaysOnController.Keys.quietHours)
+        let before = posted.count
         try await c.turnOn()
-        XCTAssertEqual(cancelled, [AlwaysOnController.quietOverID, AlwaysOnController.quietOverID], "turned back on: the reminder goes")
+        XCTAssertEqual(cancelled.count, 4, "turned back on: the reminder goes")
+        c.quietHoursChanged()
+        XCTAssertEqual(cancelled.count, 4)
+        XCTAssertFalse(posted[before...].contains { $0.id == AlwaysOnController.quietOverID }, "on again: no reminder")
         XCTAssertFalse(c.mergePlanNotice(title: "Today: 4 meetings, 3 will record"))
     }
-
     /// The Live Activity's Mark: ★ in the open conversation, opening one if none is open.
     func testMarkGoesIntoTheOpenConversationOrOpensOne() async throws {
         let c = make()
