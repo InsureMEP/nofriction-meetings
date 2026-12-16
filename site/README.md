@@ -16,7 +16,7 @@ scripts. Deployed as-is to S3 + CloudFront; see
 | `/privacy/` | `privacy/index.html` | App privacy policy (the App Store Connect privacy URL) |
 | `/privacy/website/` | `privacy/website/index.html` | Website and consulting privacy policy |
 | `/terms/` | `terms/index.html` | App subscription terms (under Apple's standard EULA) + website Terms of Service |
-| `/about/` | `about/index.html` | CCA Innovations OU d/b/a No Friction: the app and the consulting practice |
+| `/about/` | `about/index.html` | About Casey: builder, operator, what he is building now (CriticalAsset/InsureMEP, noFriction, The Stuffy Garden), pattern-of-life patent |
 | `/casey/` | `casey/index.html` | Casey Potenzone: story, CV, patents; links `files/POTENZONE_Casey_CV-EN.docx` |
 | `/contact/` | `contact/index.html` | Email, phone, address. No form. |
 | `/404.html` | `404.html` | Not-found page (CloudFront custom error response) |
